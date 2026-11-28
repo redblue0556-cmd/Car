@@ -36,6 +36,7 @@ export function resolveMultiplayerWsUrl(): string {
   const isExternalStaticHost =
     protocol === 'capacitor:' ||
     protocol === 'file:' ||
+    hostname === 'appassets.androidplatform.net' ||
     hostname.endsWith('.github.io') ||
     (hostname === 'localhost' && window.location.port === '');
 

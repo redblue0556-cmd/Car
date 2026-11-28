@@ -42,7 +42,7 @@ jobs:
           set -o pipefail
           "$SDKMANAGER" "platforms;android-30" "build-tools;30.0.3"
 
-      - name: Setup Java JDK 11 (for Gradle 7 / API 30)
+      - name: Setup Java JDK 11 (for AGP 7.0 / SDK 30)
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -53,52 +53,237 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
 
-      - name: Generate Capacitor Android Project (SDK 30)
+      - name: Generate Native Android SDK 30 WebView Project
         run: |
-          npm install --no-audit --no-fund @capacitor/core@3.9.0 @capacitor/cli@3.9.0 @capacitor/android@3.9.0
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-          npx cap sync android
+          rm -rf android-apk-build
+          mkdir -p android-apk-build/app/src/main/java/com/cityracing/master
+          mkdir -p android-apk-build/app/src/main/res/drawable
+          mkdir -p android-apk-build/app/src/main/assets/web
 
-      - name: Enforce SDK 30, Cordova 10.1.1 (Maven Central), Landscape & Clean Repositories
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-          import re
+          cp -r dist/* android-apk-build/app/src/main/assets/web/
 
-          vars_file = Path("android/variables.gradle")
-          if vars_file.exists():
-              txt = vars_file.read_text()
-              txt = re.sub(r"compileSdkVersion\s*=\s*\d+", "compileSdkVersion = 30", txt)
-              txt = re.sub(r"targetSdkVersion\s*=\s*\d+", "targetSdkVersion = 30", txt)
-              if "cordovaAndroidVersion" in txt:
-                  txt = re.sub(r"cordovaAndroidVersion\s*=\s*['\"][^'\"]+['\"]", "cordovaAndroidVersion = '10.1.1'", txt)
-              else:
-                  txt = txt.replace("}", "    cordovaAndroidVersion = '10.1.1'\n}", 1)
-              vars_file.write_text(txt)
-
-          for root_dir in [Path("android"), Path("node_modules/@capacitor/android")]:
-              if root_dir.exists():
-                  for gradle_path in root_dir.rglob("*.gradle"):
-                      g = gradle_path.read_text()
-                      updated = g.replace("jcenter()", "mavenCentral()").replace("'7.0.0'", "'10.1.1'")
-                      if updated != g:
-                          gradle_path.write_text(updated)
-
-          manifest_file = Path("android/app/src/main/AndroidManifest.xml")
-          if manifest_file.exists():
-              m = manifest_file.read_text()
-              if 'android:screenOrientation=' not in m:
-                  m = m.replace("<activity", '<activity android:screenOrientation="sensorLandscape"', 1)
-              manifest_file.write_text(m)
+          cat <<'EOF' > android-apk-build/settings.gradle
+          rootProject.name = "CityRacingMaster"
+          include ':app'
           EOF
 
-      - name: Build Debug APK
+          cat <<'EOF' > android-apk-build/gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx1536m
+          EOF
+
+          cat <<'EOF' > android-apk-build/build.gradle
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'com.android.tools.build:gradle:7.0.4'
+              }
+          }
+
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
+          cat <<'EOF' > android-apk-build/app/build.gradle
+          apply plugin: 'com.android.application'
+
+          android {
+              compileSdkVersion 30
+              buildToolsVersion "30.0.3"
+
+              defaultConfig {
+                  applicationId "com.cityracing.master"
+                  minSdkVersion 21
+                  targetSdkVersion 30
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.webkit:webkit:1.4.0'
+          }
+          EOF
+
+          cat <<'EOF' > android-apk-build/app/src/main/res/drawable/ic_launcher.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#0B1120"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#DC2626"
+                  android:pathData="M24,68 L36,44 L74,44 L86,68 Z" />
+              <path
+                  android:fillColor="#F59E0B"
+                  android:pathData="M30,44 L44,32 L68,32 L78,44 Z" />
+              <path
+                  android:fillColor="#E2E8F0"
+                  android:pathData="M34,70 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
+              <path
+                  android:fillColor="#E2E8F0"
+                  android:pathData="M74,70 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
+          </vector>
+          EOF
+
+          cat <<'EOF' > android-apk-build/app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.cityracing.master">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <application
+                  android:allowBackup="true"
+                  android:hardwareAccelerated="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="City Racing Master"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+                  android:usesCleartextTraffic="true">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:screenOrientation="sensorLandscape">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat <<'EOF' > android-apk-build/app/src/main/java/com/cityracing/master/MainActivity.java
+          package com.cityracing.master;
+
+          import android.annotation.SuppressLint;
+          import android.app.Activity;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.webkit.WebViewAssetLoader;
+
+          public class MainActivity extends Activity {
+              private WebView webView;
+
+              @SuppressLint("SetJavaScriptEnabled")
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  applyImmersiveFullscreen();
+
+                  webView = new WebView(this);
+                  webView.setBackgroundColor(Color.parseColor("#070A10"));
+                  webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                  webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                  webView.setVerticalScrollBarEnabled(false);
+                  webView.setHorizontalScrollBarEnabled(false);
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setDatabaseEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+                  settings.setUseWideViewPort(true);
+                  settings.setLoadWithOverviewMode(true);
+                  settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+
+                  final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
+                      .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                      .build();
+
+                  webView.setWebChromeClient(new WebChromeClient());
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                          return assetLoader.shouldInterceptRequest(request.getUrl());
+                      }
+                  });
+
+                  setContentView(webView);
+                  webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html");
+              }
+
+              private void applyImmersiveFullscreen() {
+                  View decorView = getWindow().getDecorView();
+                  decorView.setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                          | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                          | View.SYSTEM_UI_FLAG_FULLSCREEN
+                  );
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      applyImmersiveFullscreen();
+                  }
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  if (webView != null) {
+                      webView.onPause();
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  if (webView != null) {
+                      webView.onResume();
+                  }
+                  applyImmersiveFullscreen();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Debug APK with Gradle 7.2 (SDK 30)
         run: |
-          chmod +x android/gradlew
-          cd android
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          curl -fsSL https://services.gradle.org/distributions/gradle-7.2-bin.zip -o /tmp/gradle-7.2-bin.zip
+          unzip -q -o /tmp/gradle-7.2-bin.zip -d /tmp
+          cd android-apk-build
+          /tmp/gradle-7.2/bin/gradle assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../CityRacing-debug-sdk30.apk
 
       - name: Upload Debug APK Artifact
@@ -118,5 +303,5 @@ jobs:
           else
             gh release create "$TAG" CityRacing-debug-sdk30.apk \
               --title "City Racing Debug APK (SDK 30)" \
-              --notes "Build otomatis APK Debug Android SDK 30 dengan orientasi landscape otomatis dan fitur Mabar Online."
+              --notes "Build otomatis APK Debug Android SDK 30 dengan orientasi landscape otomatis, tampilan balap baru, dan fitur Mabar Online."
           fi
