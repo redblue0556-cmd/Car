@@ -1,0 +1,9 @@
+{
+  "appId": "com.cityracing.master",
+  "appName": "City Racing Master",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true
+  }
+}
