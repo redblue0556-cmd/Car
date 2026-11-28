@@ -61,7 +61,7 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Enforce SDK 30, Landscape Orientation & Clean Repositories
+      - name: Enforce SDK 30, Cordova 10.1.1 (Maven Central), Landscape & Clean Repositories
         run: |
           python3 - <<'EOF'
           from pathlib import Path
@@ -72,12 +72,19 @@ jobs:
               txt = vars_file.read_text()
               txt = re.sub(r"compileSdkVersion\s*=\s*\d+", "compileSdkVersion = 30", txt)
               txt = re.sub(r"targetSdkVersion\s*=\s*\d+", "targetSdkVersion = 30", txt)
+              if "cordovaAndroidVersion" in txt:
+                  txt = re.sub(r"cordovaAndroidVersion\s*=\s*['\"][^'\"]+['\"]", "cordovaAndroidVersion = '10.1.1'", txt)
+              else:
+                  txt = txt.replace("}", "    cordovaAndroidVersion = '10.1.1'\n}", 1)
               vars_file.write_text(txt)
 
-          for gradle_path in Path("android").rglob("*.gradle"):
-              g = gradle_path.read_text()
-              if "jcenter()" in g:
-                  gradle_path.write_text(g.replace("jcenter()", "mavenCentral()"))
+          for root_dir in [Path("android"), Path("node_modules/@capacitor/android")]:
+              if root_dir.exists():
+                  for gradle_path in root_dir.rglob("*.gradle"):
+                      g = gradle_path.read_text()
+                      updated = g.replace("jcenter()", "mavenCentral()").replace("'7.0.0'", "'10.1.1'")
+                      if updated != g:
+                          gradle_path.write_text(updated)
 
           manifest_file = Path("android/app/src/main/AndroidManifest.xml")
           if manifest_file.exists():
