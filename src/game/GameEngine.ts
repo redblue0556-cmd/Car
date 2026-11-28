@@ -11,6 +11,7 @@ import {
 import { applyVisualDamage, buildCarModel, CAR_FLEET } from './CarFleet';
 import { CityEnvironment, TRACKS } from './CityEnvironment';
 import { SkillSystem } from './SkillSystem';
+import { getMirrorBox } from './mirrorLayout';
 import type {
   CarCustomization,
   CarSpec,
@@ -66,7 +67,11 @@ export class GameEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private mirrorCamera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
+  private stageWidth = 1280;
+  private stageHeight = 720;
+  private mirrorFrameCounter = 0;
 
   private weather: WeatherSystem;
   private city: CityEnvironment;
@@ -131,7 +136,13 @@ export class GameEngine {
 
   // Input keyboard & kontrol sentuh
   private heldKeys = new Set<string>();
-  private touchControls = { throttle: false, brake: false, left: false, right: false };
+  private touchControls = {
+    throttle: false,
+    brake: false,
+    left: false,
+    right: false,
+    handbrake: false,
+  };
   private settings: GameSettings;
 
   // Sudut kamera orbit lobi
@@ -208,6 +219,8 @@ export class GameEngine {
     const rect = this.container.getBoundingClientRect();
     const initW = rect.width || window.innerWidth;
     const initH = rect.height || window.innerHeight;
+    this.stageWidth = initW;
+    this.stageHeight = initH;
     this.renderer.setSize(initW, initH);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -232,6 +245,7 @@ export class GameEngine {
       0.2,
       2000
     );
+    this.mirrorCamera = new THREE.PerspectiveCamera(62, 4.5, 0.35, 700);
 
     const glCtx = this.renderer.getContext();
     const supportsHalfFloatFbo = Boolean(
@@ -277,8 +291,12 @@ export class GameEngine {
   private handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    this.stageWidth = w;
+    this.stageHeight = h;
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
     this.renderer.setSize(w, h);
     if (!this.disposed) {
       this.renderer.render(this.scene, this.camera);
@@ -304,7 +322,13 @@ export class GameEngine {
 
   private handleBlur = (): void => {
     this.heldKeys.clear();
-    this.touchControls = { throttle: false, brake: false, left: false, right: false };
+    this.touchControls = {
+      throttle: false,
+      brake: false,
+      left: false,
+      right: false,
+      handbrake: false,
+    };
   };
 
   private getEffectivePointerX(e: PointerEvent): number {
@@ -337,7 +361,10 @@ export class GameEngine {
     e.preventDefault();
   };
 
-  public setTouchControl(key: 'throttle' | 'brake' | 'left' | 'right', active: boolean): void {
+  public setTouchControl(
+    key: 'throttle' | 'brake' | 'left' | 'right' | 'handbrake',
+    active: boolean
+  ): void {
     this.audio.initOnGesture();
     this.touchControls[key] = active;
   }
@@ -782,7 +809,16 @@ export class GameEngine {
         this.step(dt, now);
       }
 
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, this.stageWidth, this.stageHeight);
       this.renderer.render(this.scene, this.camera);
+
+      if (this.mode === 'racing' && !this.paused && !this.raceFinished) {
+        this.mirrorFrameCounter += 1;
+        if (!this.isSoftwareGl || this.mirrorFrameCounter % 2 === 1) {
+          this.renderRearViewMirror();
+        }
+      }
 
       if (this.isSoftwareGl) {
         afterDraw(tick);
@@ -905,9 +941,41 @@ export class GameEngine {
     this.audio.updateTelemetry(false, 0, 50, 200, false, wSnap.rainIntensity);
   }
 
+  private renderRearViewMirror(): void {
+    const w = this.stageWidth;
+    const h = this.stageHeight;
+    if (w < 100 || h < 100) return;
+
+    const { left, top, width, height } = getMirrorBox(w, h);
+    const bottomY = Math.max(0, h - top - height);
+    const fwdX = Math.sin(this.carHeading);
+    const fwdZ = Math.cos(this.carHeading);
+
+    this.mirrorCamera.aspect = width / Math.max(1, height);
+    this.mirrorCamera.updateProjectionMatrix();
+    this.mirrorCamera.position.set(
+      this.carPos.x - fwdX * 2.2,
+      this.playerSpec.height + 0.55,
+      this.carPos.z - fwdZ * 2.2
+    );
+    this.mirrorCamera.lookAt(
+      this.carPos.x - fwdX * 48,
+      1.0,
+      this.carPos.z - fwdZ * 48
+    );
+
+    this.renderer.setScissorTest(true);
+    this.renderer.setViewport(left, bottomY, width, height);
+    this.renderer.setScissor(left, bottomY, width, height);
+    this.renderer.clearDepth();
+    this.renderer.render(this.scene, this.mirrorCamera);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
+  }
+
   private isInputActive(action: 'throttle' | 'brake' | 'left' | 'right' | 'handbrake'): boolean {
     if (action === 'handbrake') {
-      return this.heldKeys.has('Space');
+      return this.touchControls.handbrake || this.heldKeys.has('Space');
     }
     if (this.touchControls[action]) return true;
 

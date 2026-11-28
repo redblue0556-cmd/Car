@@ -440,7 +440,7 @@ export default function App() {
   }, []);
 
   const handleTouchControl = useCallback(
-    (key: 'throttle' | 'brake' | 'left' | 'right', active: boolean) => {
+    (key: 'throttle' | 'brake' | 'left' | 'right' | 'handbrake', active: boolean) => {
       engineRef.current?.setTouchControl(key, active);
     },
     []
