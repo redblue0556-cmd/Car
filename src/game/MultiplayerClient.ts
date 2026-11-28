@@ -79,9 +79,9 @@ export class MultiplayerClient {
           settled = true;
           this.connectPromise = null;
           ws.close();
-          reject(new Error('Koneksi ke server Mabar habis waktu.'));
+          reject(new Error('Koneksi ke server Mabar habis waktu. Pastikan server aktif dan coba lagi.'));
         }
-      }, 8000);
+      }, 15000);
 
       ws.onopen = () => {
         window.clearTimeout(timeout);

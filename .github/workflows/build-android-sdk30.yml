@@ -83,7 +83,7 @@ jobs:
           if manifest_file.exists():
               m = manifest_file.read_text()
               if 'android:screenOrientation=' not in m:
-                  m = m.replace("<activity", '<activity android:screenOrientation="landscape"', 1)
+                  m = m.replace("<activity", '<activity android:screenOrientation="sensorLandscape"', 1)
               manifest_file.write_text(m)
           EOF
 
@@ -106,7 +106,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="apk-latest"
-          gh release delete "$TAG" --yes >/dev/null 2>&1 || true
-          gh release create "$TAG" CityRacing-debug-sdk30.apk \
-            --title "City Racing Debug APK (SDK 30)" \
-            --notes "Build otomatis APK Debug Android SDK 30 dengan orientasi landscape otomatis dan fitur Mabar Online."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" CityRacing-debug-sdk30.apk --clobber
+          else
+            gh release create "$TAG" CityRacing-debug-sdk30.apk \
+              --title "City Racing Debug APK (SDK 30)" \
+              --notes "Build otomatis APK Debug Android SDK 30 dengan orientasi landscape otomatis dan fitur Mabar Online."
+          fi

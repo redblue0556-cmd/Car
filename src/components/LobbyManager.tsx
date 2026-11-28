@@ -600,7 +600,12 @@ export function LobbyManager({
                         type="text"
                         maxLength={8}
                         value={joinCodeInput}
-                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                        onChange={(e) => setJoinCodeInput(e.target.value.replace(/\s+/g, '').toUpperCase())}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !mpBusy && joinCodeInput.trim().length >= 4) {
+                            onJoinMpRoom(joinCodeInput.trim());
+                          }
+                        }}
                         placeholder="KODE (mis. A7K9P2)"
                         className="font-mono-tech mt-3 w-full rounded-lg border border-white/20 bg-black/45 px-3 py-2 text-center text-sm font-bold tracking-[0.25em] text-amber-200 uppercase outline-none focus:border-amber-400"
                       />

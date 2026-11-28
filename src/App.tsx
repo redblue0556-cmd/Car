@@ -148,6 +148,8 @@ export default function App() {
   latestCarRef.current = selectedCar;
   const latestCustomRef = useRef(activeCustomization);
   latestCustomRef.current = activeCustomization;
+  const mpRoomRef = useRef<MultiplayerRoomState | null>(mpRoom);
+  mpRoomRef.current = mpRoom;
 
   // Pantau perubahan ukuran layar / orientasi agar game selalu otomatis dalam tampilan landscape
   useEffect(() => {
@@ -235,6 +237,15 @@ export default function App() {
           localId,
           (state) => mpClient.sendRaceState(state)
         );
+
+        try {
+          const orientation = screen.orientation as ScreenOrientation & {
+            lock?: (mode: string) => Promise<void>;
+          };
+          orientation?.lock?.('landscape')?.catch(() => {});
+        } catch {
+          // Stage CSS otomatis landscape sudah aktif
+        }
       },
       onRacerUpdate: (racer) => {
         engineRef.current?.applyRemoteRacerUpdate(racer);
@@ -245,6 +256,9 @@ export default function App() {
       onConnectionChange: (connected) => {
         if (!connected) {
           setMpBusy(false);
+          if (mpRoomRef.current) {
+            setMpError('Koneksi ke server Mabar terputus. Silakan masuk kembali.');
+          }
           setMpRoom(null);
         }
       },
