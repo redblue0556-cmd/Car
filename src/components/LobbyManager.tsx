@@ -222,8 +222,29 @@ export function LobbyManager({
           </div>
         )}
 
-        {/* ATAS KANAN — Bar Ikon Pengaturan & Mode Zen */}
+        {/* ATAS KANAN — Bar Ikon Mabar, Pengaturan & Mode Zen */}
         <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+          {!zenMode && (
+            <button
+              type="button"
+              onClick={() => {
+                onClearMpError();
+                setActiveModal('mabar');
+              }}
+              className={`glass-panel glass-panel-interactive flex items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold whitespace-nowrap ${
+                isCompactLandscape ? 'h-9' : 'h-10 px-3.5'
+              } ${
+                mpRoom
+                  ? 'border-sky-400/75 bg-sky-500/20 text-sky-200'
+                  : 'border-sky-400/40 text-sky-200'
+              }`}
+              title="Mabar Online Pakai Kode"
+            >
+              <Users className="h-4 w-4 text-sky-300" />
+              <span>{mpRoom ? `Mabar · ${mpRoom.code}` : 'Mabar'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() =>

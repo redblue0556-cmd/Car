@@ -33,12 +33,13 @@ export function resolveMultiplayerWsUrl(): string {
   }
 
   const { protocol, hostname, host } = window.location;
-  const isNativeContainer =
+  const isExternalStaticHost =
     protocol === 'capacitor:' ||
     protocol === 'file:' ||
+    hostname.endsWith('.github.io') ||
     (hostname === 'localhost' && window.location.port === '');
 
-  if (isNativeContainer) {
+  if (isExternalStaticHost) {
     return FALLBACK_REMOTE_WS_URL;
   }
 
