@@ -1,0 +1,8 @@
+{
+  "name": "Remix CITY RACING — Realistic Master Edition",
+  "description": "Game balap mobil 3D dengan standar realisme tinggi, 7 mobil detail, kustomisasi skin penuh, lalu lintas kota hidup, sistem cuaca dinamis, dan efek refleksi air Water.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

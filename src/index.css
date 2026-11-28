@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    background-color: #070a10;
+  }
+}
+
+.font-display {
+  font-family: "Chakra Petch", sans-serif;
+}
+
+.font-mono-tech {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Efek kilau perak bergerak pelan pada judul layar pemuatan */
+@keyframes silverShimmer {
+  0% {
+    background-position: -200% center;
+  }
+  100% {
+    background-position: 200% center;
+  }
+}
+
+.title-silver-shimmer {
+  background: linear-gradient(
+    90deg,
+    #cbd5e1 0%,
+    #f8fafc 28%,
+    #ffffff 48%,
+    #e2c792 52%,
+    #cbd5e1 75%,
+    #94a3b8 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: silverShimmer 6s linear infinite;
+}
+
+/* Panel kaca gelap transparan tanpa backdrop-filter agar performa WebGL tetap maksimal */
+.glass-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(13, 18, 28, 0.88) 0%,
+    rgba(8, 12, 20, 0.82) 100%
+  );
+  border: 1px solid rgba(203, 213, 225, 0.22);
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-panel-modal {
+  background: linear-gradient(
+    145deg,
+    rgba(10, 14, 24, 0.97) 0%,
+    rgba(6, 9, 16, 0.96) 100%
+  );
+  border: 1px solid rgba(203, 213, 225, 0.28);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.glass-panel-interactive:hover {
+  border-color: rgba(226, 232, 240, 0.48);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.65),
+    0 0 18px rgba(148, 163, 184, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transform: scale(1.012);
+}
+
+/* Scrollbar tipis untuk daftar garasi dan kustomisasi */
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(226, 232, 240, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-silver-shimmer {
+    animation: none;
+  }
+  .glass-panel {
+    transition: none;
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "CITY RACING — Realistic Master Edition",
+  "short_name": "City Racing",
+  "description": "Game balap mobil 3D dengan standar realisme tinggi, 7 mobil detail, kustomisasi skin penuh, lalu lintas kota hidup, sistem cuaca dinamis, dan efek refleksi air Water.js.",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#070A10",
+  "theme_color": "#070A10"
+}
