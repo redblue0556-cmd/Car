@@ -17,12 +17,30 @@ import type {
   GameSettings,
   HudTelemetry,
   RacerTelemetry,
+  RemoteRacerState,
   SkillId,
   TrackDefinition,
   TrackId,
 } from './types';
 import { WaterEffects } from './WaterEffects';
 import { WeatherSystem } from './WeatherSystem';
+
+interface RemoteRacer {
+  id: string;
+  name: string;
+  spec: CarSpec;
+  rig: CarRigReferences;
+  targetX: number;
+  targetZ: number;
+  targetHeading: number;
+  targetSpeed: number;
+  targetSteer: number;
+  lap: number;
+  totalProgress: number;
+  finished: boolean;
+  finishTimeMs: number;
+  finishPosition: number | null;
+}
 
 interface OpponentRacer {
   id: string;
@@ -62,6 +80,19 @@ export class GameEngine {
   private currentTrack: TrackDefinition = TRACKS[1];
 
   private opponents: OpponentRacer[] = [];
+  private remoteRacers = new Map<string, RemoteRacer>();
+  private isMultiplayerRace = false;
+  private lastMpEmit = 0;
+  private onMultiplayerState?: (state: {
+    x: number;
+    z: number;
+    heading: number;
+    speed: number;
+    steerAngle: number;
+    lap: number;
+    progress: number;
+    finished: boolean;
+  }) => void;
 
   // Status fase permainan
   private mode: 'lobby' | 'racing' = 'lobby';
@@ -338,11 +369,14 @@ export class GameEngine {
   // Masuk ke Lobi Utama: Mobil terparkir di pemandangan kota senja emas dengan pencahayaan studio
   public enterLobby(spec: CarSpec, custom: CarCustomization, trackId: TrackId): void {
     this.mode = 'lobby';
+    this.isMultiplayerRace = false;
+    this.onMultiplayerState = undefined;
     this.paused = false;
     this.raceFinished = false;
     this.playerSpec = spec;
     this.playerCustom = custom;
     this.clearOpponents();
+    this.clearRemoteRacers();
 
     // Latar lobi selalu senja keemasan metropolitan sesuai desain atau mengikuti pratinjau lintasan
     const track = TRACKS.find((t) => t.id === trackId) ?? TRACKS[1];
@@ -427,6 +461,136 @@ export class GameEngine {
 
   // Mulai Balapan Penuh: Bangun kota, 5 lawan AI, sistem cuaca & Water.js, lalu hitungan mundur 3-2-1
   public startRace(spec: CarSpec, custom: CarCustomization, trackId: TrackId): void {
+    this.isMultiplayerRace = false;
+    this.onMultiplayerState = undefined;
+    this.clearRemoteRacers();
+    this.beginRaceInternal(spec, custom, trackId, 0, true);
+  }
+
+  // Mulai Balapan Mabar (Multiplayer Online via WebSocket Room)
+  public startMultiplayerRace(
+    spec: CarSpec,
+    custom: CarCustomization,
+    trackId: TrackId,
+    racers: RemoteRacerState[],
+    localPlayerId: string,
+    onSendState: (state: {
+      x: number;
+      z: number;
+      heading: number;
+      speed: number;
+      steerAngle: number;
+      lap: number;
+      progress: number;
+      finished: boolean;
+    }) => void
+  ): void {
+    this.isMultiplayerRace = true;
+    this.onMultiplayerState = onSendState;
+    this.clearOpponents();
+    this.clearRemoteRacers();
+
+    const localRacer = racers.find((r) => r.id === localPlayerId);
+    const localSlot = localRacer ? localRacer.slotIndex : 0;
+
+    this.beginRaceInternal(spec, custom, trackId, localSlot, false);
+
+    // Spawn setiap pembalap Mabar jarak jauh pada slot grid masing-masing
+    const baseStartT = 0.985;
+    const up = new THREE.Vector3(0, 1, 0);
+
+    for (const r of racers) {
+      if (r.id === localPlayerId) continue;
+      const rSpec = CAR_FLEET.find((c) => c.id === r.carId) ?? CAR_FLEET[1];
+      const rCustom = r.customization ?? getDefaultCustomization(rSpec.defaultColorId);
+      const rig = buildCarModel(rSpec, rCustom, {
+        isAI: false,
+        isSoftwareGl: this.isSoftwareGl,
+      });
+
+      const slotT = (baseStartT + Math.floor(r.slotIndex / 2) * 0.0045) % 1;
+      const laneOffset = r.slotIndex % 2 === 0 ? -2.4 : 2.4;
+      const pt = this.city.curve.getPointAt(slotT);
+      const tan = this.city.curve.getTangentAt(slotT).normalize();
+      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+
+      const spawnPos = pt.clone().addScaledVector(right, laneOffset);
+      const heading = Math.atan2(tan.x, tan.z);
+      rig.root.position.set(spawnPos.x, 0, spawnPos.z);
+      rig.root.rotation.y = heading;
+
+      const isNightOrRain =
+        this.currentTrack.weather === 'clear_night' || this.currentTrack.weather === 'heavy_rain';
+      for (const spot of rig.headlightSpots) {
+        spot.intensity = isNightOrRain ? 14 : this.currentTrack.weather === 'golden_sunset' ? 6 : 0;
+      }
+
+      this.scene.add(rig.root);
+      this.remoteRacers.set(r.id, {
+        id: r.id,
+        name: r.name,
+        spec: rSpec,
+        rig,
+        targetX: spawnPos.x,
+        targetZ: spawnPos.z,
+        targetHeading: heading,
+        targetSpeed: 0,
+        targetSteer: 0,
+        lap: 1,
+        totalProgress: slotT > 0.9 ? slotT - 1 : slotT,
+        finished: false,
+        finishTimeMs: 0,
+        finishPosition: null,
+      });
+    }
+
+    this.emitTelemetry();
+  }
+
+  public applyRemoteRacerUpdate(update: Partial<RemoteRacerState> & { id: string }): void {
+    const remote = this.remoteRacers.get(update.id);
+    if (!remote) return;
+    if (typeof update.x === 'number') remote.targetX = update.x;
+    if (typeof update.z === 'number') remote.targetZ = update.z;
+    if (typeof update.heading === 'number') remote.targetHeading = update.heading;
+    if (typeof update.speed === 'number') remote.targetSpeed = update.speed;
+    if (typeof update.steerAngle === 'number') remote.targetSteer = update.steerAngle;
+    if (typeof update.lap === 'number') remote.lap = update.lap;
+    if (typeof update.progress === 'number') remote.totalProgress = update.progress;
+    if (typeof update.finished === 'boolean') remote.finished = update.finished;
+    if (typeof update.finishTimeMs === 'number') remote.finishTimeMs = update.finishTimeMs;
+    if (update.finishPosition !== undefined) remote.finishPosition = update.finishPosition;
+  }
+
+  public removeRemoteRacer(playerId: string): void {
+    const remote = this.remoteRacers.get(playerId);
+    if (!remote) return;
+    this.scene.remove(remote.rig.root);
+    remote.rig.root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh) m.geometry.dispose();
+    });
+    this.remoteRacers.delete(playerId);
+  }
+
+  private clearRemoteRacers(): void {
+    for (const remote of this.remoteRacers.values()) {
+      this.scene.remove(remote.rig.root);
+      remote.rig.root.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.isMesh) m.geometry.dispose();
+      });
+    }
+    this.remoteRacers.clear();
+  }
+
+  private beginRaceInternal(
+    spec: CarSpec,
+    custom: CarCustomization,
+    trackId: TrackId,
+    playerGridSlot: number,
+    withAiOpponents: boolean
+  ): void {
     this.audio.initOnGesture();
     this.mode = 'racing';
     this.paused = false;
@@ -452,13 +616,17 @@ export class GameEngine {
       initialWetness: track.wetnessBase,
     });
 
-    // Posisi Start Pemain di grid belakang (posisi 6) untuk sensasi menyalip yang seru
-    const startT = 0.985;
+    // Posisi Start Pemain di grid
+    const baseStartT = 0.985;
+    const startT = withAiOpponents
+      ? baseStartT
+      : (baseStartT + Math.floor(playerGridSlot / 2) * 0.0045) % 1;
+    const laneOffset = withAiOpponents ? 2.4 : playerGridSlot % 2 === 0 ? -2.4 : 2.4;
     const startPt = this.city.curve.getPointAt(startT);
     const startTan = this.city.curve.getTangentAt(startT).normalize();
     const right = new THREE.Vector3().crossVectors(startTan, new THREE.Vector3(0, 1, 0)).normalize();
 
-    this.carPos.copy(startPt).addScaledVector(right, 2.4);
+    this.carPos.copy(startPt).addScaledVector(right, laneOffset);
     this.carPos.y = 0;
     this.carHeading = Math.atan2(startTan.x, startTan.z);
     this.carVel.set(0, 0, 0);
@@ -479,6 +647,7 @@ export class GameEngine {
     this.checkpointPassed = false;
     this.playerBestLapMs = null;
     this.totalDistanceMeters = 0;
+    this.lastMpEmit = 0;
 
     this.rebuildPlayerCar(spec, custom);
     if (this.playerRig) {
@@ -489,8 +658,11 @@ export class GameEngine {
       }
     }
 
-    // Spawn 5 pembalap AI dengan variasi mobil dari 7 armada
-    this.spawnOpponents(startT);
+    if (withAiOpponents) {
+      this.spawnOpponents(startT);
+    } else {
+      this.clearOpponents();
+    }
     this.skills.reset();
 
     // Posisikan kamera langsung di belakang mobil agar tidak melompat saat awal balap
@@ -652,7 +824,11 @@ export class GameEngine {
 
     // Fisika kendaraan pemain & lawan
     this.stepPlayerPhysics(dt, weatherSnap.wetness, trackInfo);
-    this.stepOpponents(dt);
+    if (this.isMultiplayerRace) {
+      this.stepRemoteRacers(dt);
+    } else {
+      this.stepOpponents(dt);
+    }
 
     // Update Water.js (genangan jalan & riak ban) dan Skill 3D
     this.water.update(
@@ -682,6 +858,23 @@ export class GameEngine {
       throttleHeld && this.countdownTimer <= 0,
       weatherSnap.rainIntensity
     );
+
+    // Sinkronisasi posisi ke server Mabar (~22Hz)
+    if (this.isMultiplayerRace && this.onMultiplayerState && nowMs - this.lastMpEmit > 45) {
+      this.lastMpEmit = nowMs;
+      const progress =
+        this.playerLap - 1 + (trackInfo.t > 0.9 && this.playerLap === 1 && !this.checkpointPassed ? trackInfo.t - 1 : trackInfo.t);
+      this.onMultiplayerState({
+        x: this.carPos.x,
+        z: this.carPos.z,
+        heading: this.carHeading,
+        speed: this.carSpeed,
+        steerAngle: this.steerAngle,
+        lap: this.playerLap,
+        progress,
+        finished: this.raceFinished,
+      });
+    }
 
     // Kirim telemetri HUD sekitar 20Hz agar UI mulus tanpa membebani React
     if (nowMs - this.lastHudEmit > 50) {
@@ -891,6 +1084,28 @@ export class GameEngine {
       }
     }
 
+    // Tabrakan dengan pemain Mabar jarak jauh (setelah hitung mundur selesai)
+    if (this.isMultiplayerRace && this.countdownTimer <= 0) {
+      for (const remote of this.remoteRacers.values()) {
+        const dx = this.carPos.x - remote.rig.root.position.x;
+        const dz = this.carPos.z - remote.rig.root.position.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minDistSq && dSq > 0.001) {
+          const d = Math.sqrt(dSq);
+          const nx = dx / d;
+          const nz = dz / d;
+          const push = (minDist - d) * 0.55;
+          this.carPos.x += nx * push;
+          this.carPos.z += nz * push;
+          const relSpd = Math.abs(this.carSpeed - remote.targetSpeed);
+          if (relSpd > 8) {
+            this.registerImpact(relSpd * 0.22);
+          }
+          this.carSpeed *= 0.86;
+        }
+      }
+    }
+
     // Tabrakan dengan mobil lalu lintas sipil
     for (const tc of this.city.trafficCars) {
       const dx = this.carPos.x - tc.mesh.position.x;
@@ -953,7 +1168,22 @@ export class GameEngine {
     if (this.raceFinished) return;
     this.raceFinished = true;
     const finishedOpponents = this.opponents.filter((o) => o.finished).length;
-    this.finishPosition = finishedOpponents + 1;
+    const finishedRemotes = Array.from(this.remoteRacers.values()).filter((r) => r.finished).length;
+    this.finishPosition = finishedOpponents + finishedRemotes + 1;
+
+    if (this.isMultiplayerRace && this.onMultiplayerState) {
+      this.onMultiplayerState({
+        x: this.carPos.x,
+        z: this.carPos.z,
+        heading: this.carHeading,
+        speed: this.carSpeed,
+        steerAngle: this.steerAngle,
+        lap: this.playerLap,
+        progress: this.currentTrack.laps,
+        finished: true,
+      });
+    }
+
     this.onRaceFinish({
       position: this.finishPosition,
       totalTimeMs: this.raceElapsedMs,
@@ -961,6 +1191,39 @@ export class GameEngine {
       distanceKm: this.totalDistanceMeters / 1000,
       durationSec: Math.round(this.raceElapsedMs / 1000),
     });
+  }
+
+  private stepRemoteRacers(dt: number): void {
+    for (const remote of this.remoteRacers.values()) {
+      remote.rig.root.position.x = THREE.MathUtils.damp(
+        remote.rig.root.position.x,
+        remote.targetX,
+        14,
+        dt
+      );
+      remote.rig.root.position.z = THREE.MathUtils.damp(
+        remote.rig.root.position.z,
+        remote.targetZ,
+        14,
+        dt
+      );
+      remote.rig.root.position.y = 0;
+
+      // Interpolasi sudut terpendek agar tidak berputar 360 derajat saat melintasi -PI/PI
+      let diff = remote.targetHeading - remote.rig.root.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      remote.rig.root.rotation.y += diff * Math.min(1, dt * 14);
+
+      remote.rig.wheelPivots.forEach((pivot, i) => {
+        if (i < 2) {
+          pivot.rotation.y = THREE.MathUtils.damp(pivot.rotation.y, remote.targetSteer * 0.55, 12, dt);
+        }
+      });
+      remote.rig.wheelSpinGroups.forEach((wg) => {
+        wg.rotation.x += (remote.targetSpeed / remote.spec.wheelRadius) * dt;
+      });
+    }
   }
 
   private stepOpponents(dt: number): void {
@@ -1078,10 +1341,25 @@ export class GameEngine {
         lap: o.lap,
         finished: o.finished,
       })),
+      ...Array.from(this.remoteRacers.values()).map((r) => ({
+        id: r.id,
+        name: r.name,
+        isPlayer: false,
+        isRemote: true,
+        x: r.rig.root.position.x,
+        z: r.rig.root.position.z,
+        heading: r.rig.root.rotation.y,
+        progress: r.totalProgress,
+        lap: r.lap,
+        finished: r.finished,
+      })),
     ];
 
-    const aheadCount = this.opponents.filter((o) => o.totalProgress > playerProgress).length;
-    const position = this.raceFinished ? this.finishPosition : aheadCount + 1;
+    const aheadOpponents = this.opponents.filter((o) => o.totalProgress > playerProgress).length;
+    const aheadRemotes = Array.from(this.remoteRacers.values()).filter(
+      (r) => r.totalProgress > playerProgress
+    ).length;
+    const position = this.raceFinished ? this.finishPosition : aheadOpponents + aheadRemotes + 1;
 
     this.onTelemetry({
       speedKmh: Math.round(Math.abs(this.carSpeed) * 3.6),
@@ -1131,6 +1409,7 @@ export class GameEngine {
     this.audio.dispose();
     this.city.clearEnvironment();
     this.clearOpponents();
+    this.clearRemoteRacers();
     this.renderer.dispose();
     if (dom.parentElement) {
       dom.parentElement.removeChild(dom);

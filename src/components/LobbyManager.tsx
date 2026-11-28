@@ -3,14 +3,18 @@ import {
   Award,
   Car,
   Check,
+  Copy,
+  Crown,
   Eye,
   EyeOff,
   HelpCircle,
+  LogOut,
   MapPin,
   Palette,
   Play,
   Settings,
   Sliders,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -28,6 +32,7 @@ import type {
   CarSpec,
   CareerStats,
   GameSettings,
+  MultiplayerRoomState,
   TrackId,
 } from '../game/types';
 
@@ -39,6 +44,18 @@ interface LobbyManagerProps {
   stats: CareerStats;
   stageWidth: number;
   stageHeight: number;
+  playerName: string;
+  mpRoom: MultiplayerRoomState | null;
+  mpPlayerId: string | null;
+  mpBusy: boolean;
+  mpError: string | null;
+  onChangePlayerName: (name: string) => void;
+  onCreateMpRoom: () => void;
+  onJoinMpRoom: (code: string) => void;
+  onLeaveMpRoom: () => void;
+  onToggleMpReady: (ready: boolean) => void;
+  onStartMpRace: () => void;
+  onClearMpError: () => void;
   onSelectCar: (car: CarSpec) => void;
   onChangeCustomization: (next: CarCustomization) => void;
   onSelectTrack: (trackId: TrackId) => void;
@@ -63,20 +80,43 @@ export function LobbyManager({
   stats,
   stageWidth,
   stageHeight,
+  playerName,
+  mpRoom,
+  mpPlayerId,
+  mpBusy,
+  mpError,
+  onChangePlayerName,
+  onCreateMpRoom,
+  onJoinMpRoom,
+  onLeaveMpRoom,
+  onToggleMpReady,
+  onStartMpRace,
+  onClearMpError,
   onSelectCar,
   onChangeCustomization,
   onSelectTrack,
   onChangeSettings,
   onStartRace,
 }: LobbyManagerProps) {
-  const [activeModal, setActiveModal] = useState<'none' | 'garage' | 'tracks' | 'settings' | 'guide'>('none');
+  const [activeModal, setActiveModal] = useState<'none' | 'garage' | 'tracks' | 'settings' | 'guide' | 'mabar'>('none');
   const [garageTab, setGarageTab] = useState<'fleet' | 'paint' | 'rims' | 'detail'>('fleet');
   const [zenMode, setZenMode] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const isCompactLandscape = stageHeight <= 540 || stageWidth < 920;
   const isNarrowLandscape = stageWidth < 740;
   const isId = settings.language === 'id';
   const selectedTrack = TRACKS.find((t) => t.id === selectedTrackId) ?? TRACKS[0];
+  const isHost = Boolean(mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId);
+  const meInRoom = mpRoom?.players.find((p) => p.id === mpPlayerId) ?? null;
+
+  const handleCopyRoomCode = () => {
+    if (!mpRoom?.code) return;
+    navigator.clipboard?.writeText(mpRoom.code).catch(() => {});
+    setCopiedCode(true);
+    window.setTimeout(() => setCopiedCode(false), 1800);
+  };
 
   const solidColors = BODY_COLORS.filter((c) => c.finish === 'solid');
   const metallicColors = BODY_COLORS.filter((c) => c.finish === 'metallic');
@@ -318,7 +358,7 @@ export function LobbyManager({
               <button
                 type="button"
                 onClick={() => setActiveModal('garage')}
-                className="glass-panel glass-panel-interactive flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white whitespace-nowrap"
+                className="glass-panel glass-panel-interactive flex h-10 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs font-semibold text-white whitespace-nowrap"
               >
                 <Palette className="h-4 w-4 text-amber-300 shrink-0" />
                 <span>Garasi ({selectedCar.index}/7)</span>
@@ -326,21 +366,35 @@ export function LobbyManager({
               <button
                 type="button"
                 onClick={() => setActiveModal('tracks')}
-                className="glass-panel glass-panel-interactive flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white whitespace-nowrap"
+                className="glass-panel glass-panel-interactive flex h-10 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs font-semibold text-white whitespace-nowrap"
               >
                 <MapPin className="h-4 w-4 text-sky-300 shrink-0" />
                 <span>Lintasan</span>
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  onClearMpError();
+                  setActiveModal('mabar');
+                }}
+                className={`glass-panel glass-panel-interactive flex h-10 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs font-semibold whitespace-nowrap ${
+                  mpRoom ? 'border-sky-400/70 text-sky-200' : 'text-white'
+                }`}
+              >
+                <Users className="h-4 w-4 text-sky-300 shrink-0" />
+                <span>{mpRoom ? `Mabar (${mpRoom.code})` : 'Mabar'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveModal('guide')}
-                className="glass-panel glass-panel-interactive flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white whitespace-nowrap"
+                className="glass-panel glass-panel-interactive flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-white whitespace-nowrap"
+                title="Panduan"
               >
                 <HelpCircle className="h-4 w-4 text-emerald-300 shrink-0" />
-                <span>Panduan</span>
+                {!isNarrowLandscape && <span>Panduan</span>}
               </button>
 
-              {!isNarrowLandscape && (
+              {stageWidth >= 820 && (
                 <div className="glass-panel flex h-10 items-center gap-3 rounded-xl px-3 text-[11px]">
                   <div>
                     <span className="text-slate-400">Tercepat </span>
@@ -360,11 +414,11 @@ export function LobbyManager({
             {/* Tombol Mulai Balapan */}
             <button
               type="button"
-              onClick={onStartRace}
-              className="pointer-events-auto font-display group flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-200/45 bg-gradient-to-r from-red-700 via-red-600 to-amber-500 px-5 text-xs font-bold tracking-[0.18em] text-white shadow-[0_8px_28px_rgba(220,38,38,0.45)] transition-all duration-200 hover:brightness-110 active:scale-[0.98] whitespace-nowrap"
+              onClick={mpRoom ? () => { onClearMpError(); setActiveModal('mabar'); } : onStartRace}
+              className="pointer-events-auto font-display group flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-200/45 bg-gradient-to-r from-red-700 via-red-600 to-amber-500 px-4 sm:px-5 text-xs font-bold tracking-[0.16em] text-white shadow-[0_8px_28px_rgba(220,38,38,0.45)] transition-all duration-200 hover:brightness-110 active:scale-[0.98] whitespace-nowrap"
             >
               <Play className="h-4 w-4 fill-white" />
-              <span>{isId ? 'MULAI BALAPAN' : 'START RACE'}</span>
+              <span>{mpRoom ? 'RUANG MABAR' : isId ? 'MULAI BALAPAN' : 'START RACE'}</span>
             </button>
           </div>
         ) : (
@@ -401,15 +455,33 @@ export function LobbyManager({
               </div>
             </div>
 
-            {/* TENGAH BAWAH — Tombol Besar Mulai Balapan */}
-            <button
-              type="button"
-              onClick={onStartRace}
-              className="pointer-events-auto font-display group relative flex items-center justify-center gap-3 rounded-xl border border-amber-200/45 bg-gradient-to-r from-red-700 via-red-600 to-amber-500 px-10 py-4 text-base font-bold tracking-[0.22em] text-white shadow-[0_10px_35px_rgba(220,38,38,0.45)] transition-all duration-200 hover:scale-[1.02] hover:brightness-110 active:scale-[0.99] whitespace-nowrap"
-            >
-              <Play className="h-5 w-5 fill-white" />
-              <span>{isId ? 'MULAI BALAPAN' : 'START RACE'}</span>
-            </button>
+            {/* TENGAH BAWAH — Tombol Mulai Balapan & Tombol Mabar */}
+            <div className="pointer-events-auto flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onClearMpError();
+                  setActiveModal('mabar');
+                }}
+                className={`glass-panel glass-panel-interactive flex items-center gap-2 rounded-xl border px-5 py-4 text-sm font-semibold transition-all whitespace-nowrap ${
+                  mpRoom
+                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                    : 'border-sky-400/35 text-white hover:border-sky-300/70'
+                }`}
+              >
+                <Users className="h-5 w-5 text-sky-300" />
+                <span>{mpRoom ? `Mabar · ${mpRoom.code}` : 'Mabar (Kode)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={mpRoom ? () => { onClearMpError(); setActiveModal('mabar'); } : onStartRace}
+                className="font-display group relative flex items-center justify-center gap-3 rounded-xl border border-amber-200/45 bg-gradient-to-r from-red-700 via-red-600 to-amber-500 px-9 py-4 text-base font-bold tracking-[0.22em] text-white shadow-[0_10px_35px_rgba(220,38,38,0.45)] transition-all duration-200 hover:scale-[1.02] hover:brightness-110 active:scale-[0.99] whitespace-nowrap"
+              >
+                <Play className="h-5 w-5 fill-white" />
+                <span>{mpRoom ? 'RUANG MABAR' : isId ? 'MULAI BALAPAN' : 'START RACE'}</span>
+              </button>
+            </div>
 
             {/* BAWAH KANAN — Panduan & Sistem Skill */}
             <div className="pointer-events-auto glass-panel glass-panel-interactive flex items-center gap-3 rounded-xl px-4 py-3">
@@ -432,6 +504,240 @@ export function LobbyManager({
             </div>
           </div>
         )
+      )}
+
+      {/* MODAL MABAR — BUAT SERVER PAKAI KODE & GABUNG KODE */}
+      {activeModal === 'mabar' && (
+        <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/65 p-3">
+          <div className="glass-panel-modal thin-scroll max-h-full w-full max-w-lg overflow-y-auto rounded-2xl p-5">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2.5">
+                <Users className="h-5 w-5 text-sky-300" />
+                <h3 className="font-display text-base font-semibold tracking-wider text-white">
+                  MABAR ONLINE (KODE SERVER)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal('none')}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10"
+                aria-label="Tutup Mabar"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {mpError && (
+              <div className="mt-3 rounded-xl border border-red-400/40 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
+                {mpError}
+              </div>
+            )}
+
+            {!mpRoom ? (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                    Nama Pembalap Anda
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={18}
+                    value={playerName}
+                    onChange={(e) => onChangePlayerName(e.target.value)}
+                    placeholder="Contoh: Raka"
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white outline-none focus:border-sky-400"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* Buat Server (Player 1) */}
+                  <div className="flex flex-col justify-between rounded-xl border border-sky-400/30 bg-sky-500/10 p-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">Buat Server Baru</div>
+                      <p className="mt-1 text-xs text-slate-300">
+                        Jadi pembuat server dan bagikan kode 6 huruf ke teman untuk balapan bareng.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={mpBusy}
+                      onClick={onCreateMpRoom}
+                      className="mt-4 w-full rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 py-2.5 text-xs font-bold tracking-wider text-white hover:brightness-110 disabled:opacity-50"
+                    >
+                      {mpBusy ? 'Menghubungkan...' : 'Buat Server & Kode'}
+                    </button>
+                  </div>
+
+                  {/* Gabung Kode (Player 2) */}
+                  <div className="flex flex-col justify-between rounded-xl border border-amber-400/30 bg-amber-500/10 p-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">Gabung Pakai Kode</div>
+                      <p className="mt-1 text-xs text-slate-300">
+                        Masukkan kode yang dibagikan oleh teman Anda.
+                      </p>
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={joinCodeInput}
+                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                        placeholder="KODE (mis. A7K9P2)"
+                        className="font-mono-tech mt-3 w-full rounded-lg border border-white/20 bg-black/45 px-3 py-2 text-center text-sm font-bold tracking-[0.25em] text-amber-200 uppercase outline-none focus:border-amber-400"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={mpBusy || joinCodeInput.trim().length < 4}
+                      onClick={() => onJoinMpRoom(joinCodeInput.trim())}
+                      className="mt-3 w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 py-2.5 text-xs font-bold tracking-wider text-slate-950 hover:brightness-110 disabled:opacity-50"
+                    >
+                      {mpBusy ? 'Masuk...' : 'Gabung Server'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-4">
+                {/* Kode Server untuk dibagikan */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-400/35 bg-sky-500/10 px-4 py-3">
+                  <div>
+                    <div className="text-[11px] font-semibold tracking-wider text-slate-300">
+                      KODE SERVER MABAR
+                    </div>
+                    <div className="font-mono-tech text-2xl font-bold tracking-[0.28em] text-amber-300">
+                      {mpRoom.code}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyRoomCode}
+                    className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="h-4 w-4 text-emerald-300" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-sky-300" />
+                        <span>Salin Kode</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Pilihan Lintasan Server */}
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-xs">
+                  <span className="text-slate-300">Lintasan:</span>
+                  {isHost ? (
+                    <select
+                      value={mpRoom.trackId}
+                      onChange={(e) => onSelectTrack(e.target.value as TrackId)}
+                      className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white outline-none"
+                    >
+                      {TRACKS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="font-semibold text-amber-200">
+                      {TRACKS.find((t) => t.id === mpRoom.trackId)?.name ?? mpRoom.trackId}
+                    </span>
+                  )}
+                </div>
+
+                {/* Daftar Pemain di Server */}
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-300">
+                    <span>Pembalap di Server ({mpRoom.players.length}/6)</span>
+                    <span className="text-[11px] text-slate-400">
+                      Mobil Anda: {selectedCar.name}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {mpRoom.players.map((p) => {
+                      const carName =
+                        CAR_FLEET.find((c) => c.id === p.carId)?.name ?? p.carId;
+                      const isMe = p.id === mpPlayerId;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`flex items-center justify-between rounded-xl border px-3.5 py-2 text-xs ${
+                            isMe
+                              ? 'border-sky-400/50 bg-sky-500/15'
+                              : 'border-white/10 bg-white/5'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {p.isHost && <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" />}
+                            <span className="truncate font-semibold text-white">
+                              {p.name} {isMe ? '(Anda)' : ''}
+                            </span>
+                            <span className="text-[11px] text-slate-400 truncate">· {carName}</span>
+                          </div>
+                          <span
+                            className={`shrink-0 text-[11px] font-semibold ${
+                              p.isHost
+                                ? 'text-amber-300'
+                                : p.ready
+                                  ? 'text-emerald-300'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {p.isHost ? 'Host' : p.ready ? 'Siap' : 'Menunggu'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Tombol Aksi Ruang Mabar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onLeaveMpRoom}
+                    className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                  >
+                    <LogOut className="h-4 w-4 text-red-300" />
+                    <span>Keluar</span>
+                  </button>
+
+                  {isHost ? (
+                    <button
+                      type="button"
+                      disabled={mpRoom.players.length < 2}
+                      onClick={onStartMpRace}
+                      className="font-display flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-700 via-red-600 to-amber-500 py-2.5 px-5 text-xs font-bold tracking-[0.16em] text-white hover:brightness-110 disabled:opacity-45"
+                    >
+                      <Play className="h-4 w-4 fill-white" />
+                      <span>
+                        {mpRoom.players.length < 2
+                          ? 'MENUNGGU PEMAIN KE-2...'
+                          : 'MULAI BALAPAN MABAR'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onToggleMpReady(!(meInRoom?.ready ?? true))}
+                      className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 px-5 text-xs font-bold ${
+                        meInRoom?.ready
+                          ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                          : 'bg-sky-500 text-slate-950'
+                      }`}
+                    >
+                      <Check className="h-4 w-4" />
+                      <span>{meInRoom?.ready ? 'Siap (Menunggu Host Mulai)' : 'Tandai Siap'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* MODAL PILIHAN LINTASAN */}

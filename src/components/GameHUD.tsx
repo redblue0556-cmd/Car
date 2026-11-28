@@ -16,6 +16,7 @@ import type { HudTelemetry, SkillId } from '../game/types';
 interface GameHUDProps {
   telemetry: HudTelemetry;
   paused: boolean;
+  isMultiplayer?: boolean;
   stageWidth: number;
   stageHeight: number;
   isTouchDevice: boolean;
@@ -37,6 +38,7 @@ function formatLapTime(ms: number): string {
 export function GameHUD({
   telemetry,
   paused,
+  isMultiplayer = false,
   stageWidth,
   stageHeight,
   isTouchDevice,
@@ -175,9 +177,9 @@ export function GameHUD({
                     key={r.id}
                     cx={mx}
                     cy={my}
-                    r={r.isPlayer ? 4.5 : 3}
-                    fill={r.isPlayer ? '#fbbf24' : '#94a3b8'}
-                    stroke={r.isPlayer ? '#0f172a' : 'none'}
+                    r={r.isPlayer ? 4.8 : r.isRemote ? 4.2 : 3}
+                    fill={r.isPlayer ? '#fbbf24' : r.isRemote ? '#38bdf8' : '#94a3b8'}
+                    stroke={r.isPlayer || r.isRemote ? '#0f172a' : 'none'}
                     strokeWidth="1.5"
                   />
                 );
@@ -412,20 +414,22 @@ export function GameHUD({
                 <Play className="h-4 w-4 fill-white" />
                 Lanjutkan Balapan
               </button>
-              <button
-                type="button"
-                onClick={onRestartRace}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 py-2.5 text-sm font-medium text-white hover:bg-white/15"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Ulangi Lintasan
-              </button>
+              {!isMultiplayer && (
+                <button
+                  type="button"
+                  onClick={onRestartRace}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 py-2.5 text-sm font-medium text-white hover:bg-white/15"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Ulangi Lintasan
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExitToLobby}
                 className="w-full rounded-xl border border-white/10 bg-transparent py-2.5 text-sm font-medium text-slate-300 hover:bg-white/10"
               >
-                Kembali ke Lobi
+                {isMultiplayer ? 'Keluar dari Mabar' : 'Kembali ke Lobi'}
               </button>
             </div>
           </div>
@@ -452,13 +456,15 @@ export function GameHUD({
             </p>
 
             <div className="mt-5 flex gap-3">
-              <button
-                type="button"
-                onClick={onRestartRace}
-                className="flex-1 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 py-2.5 text-sm font-semibold text-white hover:brightness-110"
-              >
-                Balap Lagi
-              </button>
+              {!isMultiplayer && (
+                <button
+                  type="button"
+                  onClick={onRestartRace}
+                  className="flex-1 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 py-2.5 text-sm font-semibold text-white hover:brightness-110"
+                >
+                  Balap Lagi
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExitToLobby}

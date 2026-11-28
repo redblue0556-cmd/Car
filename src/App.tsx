@@ -5,12 +5,14 @@ import { LobbyManager } from './components/LobbyManager';
 import { getDefaultCustomization } from './game/CarCustomization';
 import { CAR_FLEET } from './game/CarFleet';
 import { GameEngine } from './game/GameEngine';
+import { MultiplayerClient } from './game/MultiplayerClient';
 import type {
   CarCustomization,
   CarSpec,
   CareerStats,
   GameSettings,
   HudTelemetry,
+  MultiplayerRoomState,
   ScreenPhase,
   SkillId,
   TrackId,
@@ -18,6 +20,7 @@ import type {
 
 const STATS_STORAGE_KEY = 'city_racing_master_stats_v1';
 const SETTINGS_STORAGE_KEY = 'city_racing_master_settings_v1';
+const PLAYER_NAME_STORAGE_KEY = 'city_racing_master_player_name_v1';
 
 const DEFAULT_SETTINGS: GameSettings = {
   graphicsQuality: 'tinggi',
@@ -96,9 +99,19 @@ function detectTouchDevice(): boolean {
   );
 }
 
+function loadSavedPlayerName(): string {
+  try {
+    const raw = localStorage.getItem(PLAYER_NAME_STORAGE_KEY);
+    return raw && raw.trim() ? raw.trim().slice(0, 18) : 'Pembalap';
+  } catch {
+    return 'Pembalap';
+  }
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const mpClientRef = useRef<MultiplayerClient | null>(null);
 
   const [phase, setPhase] = useState<ScreenPhase>('loading');
   const [selectedCar, setSelectedCar] = useState<CarSpec>(CAR_FLEET[1]);
@@ -117,12 +130,24 @@ export default function App() {
   const [viewport, setViewport] = useState(readViewportSize);
   const [isTouchDevice, setIsTouchDevice] = useState(detectTouchDevice);
 
+  const [playerName, setPlayerName] = useState<string>(loadSavedPlayerName);
+  const [mpRoom, setMpRoom] = useState<MultiplayerRoomState | null>(null);
+  const [mpPlayerId, setMpPlayerId] = useState<string | null>(null);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [isMultiplayerRace, setIsMultiplayerRace] = useState(false);
+
   const isPortrait = viewport.height > viewport.width;
   const stageWidth = isPortrait ? viewport.height : viewport.width;
   const stageHeight = isPortrait ? viewport.width : viewport.height;
 
   const activeCustomization =
     customizationsByCar[selectedCar.id] ?? getDefaultCustomization(selectedCar.defaultColorId);
+
+  const latestCarRef = useRef(selectedCar);
+  latestCarRef.current = selectedCar;
+  const latestCustomRef = useRef(activeCustomization);
+  latestCustomRef.current = activeCustomization;
 
   // Pantau perubahan ukuran layar / orientasi agar game selalu otomatis dalam tampilan landscape
   useEffect(() => {
@@ -174,7 +199,61 @@ export default function App() {
     });
 
     engineRef.current = engine;
+
+    const mpClient = new MultiplayerClient({
+      onSessionInit: (id) => {
+        setMpPlayerId(id);
+      },
+      onRoomState: (room) => {
+        setMpBusy(false);
+        setMpError(null);
+        setMpRoom(room);
+        if (room) {
+          setSelectedTrackId(room.trackId);
+          engineRef.current?.previewLobbyTrack(room.trackId);
+        }
+      },
+      onError: (msg) => {
+        setMpBusy(false);
+        setMpError(msg);
+      },
+      onRaceStart: ({ room, racers }) => {
+        setMpBusy(false);
+        setMpError(null);
+        setMpRoom(room);
+        setSelectedTrackId(room.trackId);
+        setPaused(false);
+        setIsMultiplayerRace(true);
+        setPhase('racing');
+
+        const localId = mpClient.playerId ?? '';
+        engineRef.current?.startMultiplayerRace(
+          latestCarRef.current,
+          latestCustomRef.current,
+          room.trackId,
+          racers,
+          localId,
+          (state) => mpClient.sendRaceState(state)
+        );
+      },
+      onRacerUpdate: (racer) => {
+        engineRef.current?.applyRemoteRacerUpdate(racer);
+      },
+      onRacerLeft: (playerId) => {
+        engineRef.current?.removeRemoteRacer(playerId);
+      },
+      onConnectionChange: (connected) => {
+        if (!connected) {
+          setMpBusy(false);
+          setMpRoom(null);
+        }
+      },
+    });
+    mpClientRef.current = mpClient;
+
     return () => {
+      mpClient.dispose();
+      mpClientRef.current = null;
       engine.dispose();
       engineRef.current = null;
     };
@@ -201,8 +280,11 @@ export default function App() {
       setSelectedCar(car);
       const custom = customizationsByCar[car.id] ?? getDefaultCustomization(car.defaultColorId);
       engineRef.current?.updateLobbyCar(car, custom);
+      if (mpRoom) {
+        mpClientRef.current?.updateCar(car.id, custom);
+      }
     },
-    [customizationsByCar]
+    [customizationsByCar, mpRoom]
   );
 
   const handleChangeCustomization = useCallback(
@@ -212,14 +294,23 @@ export default function App() {
         [selectedCar.id]: next,
       }));
       engineRef.current?.updateLobbyCar(selectedCar, next);
+      if (mpRoom) {
+        mpClientRef.current?.updateCar(selectedCar.id, next);
+      }
     },
-    [selectedCar]
+    [selectedCar, mpRoom]
   );
 
-  const handleSelectTrack = useCallback((trackId: TrackId) => {
-    setSelectedTrackId(trackId);
-    engineRef.current?.previewLobbyTrack(trackId);
-  }, []);
+  const handleSelectTrack = useCallback(
+    (trackId: TrackId) => {
+      setSelectedTrackId(trackId);
+      engineRef.current?.previewLobbyTrack(trackId);
+      if (mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId) {
+        mpClientRef.current?.updateTrack(trackId);
+      }
+    },
+    [mpRoom, mpPlayerId]
+  );
 
   const handleChangeSettings = useCallback((next: GameSettings) => {
     setSettings(next);
@@ -231,8 +322,68 @@ export default function App() {
     }
   }, []);
 
+  const handleChangePlayerName = useCallback((name: string) => {
+    setPlayerName(name);
+    try {
+      localStorage.setItem(PLAYER_NAME_STORAGE_KEY, name);
+    } catch {
+      // Abaikan
+    }
+  }, []);
+
+  const handleCreateMpRoom = useCallback(async () => {
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      await mpClientRef.current?.createRoom({
+        playerName,
+        carId: selectedCar.id,
+        customization: activeCustomization,
+        trackId: selectedTrackId,
+      });
+    } catch (err) {
+      setMpBusy(false);
+      setMpError(err instanceof Error ? err.message : 'Gagal membuat server Mabar.');
+    }
+  }, [playerName, selectedCar.id, activeCustomization, selectedTrackId]);
+
+  const handleJoinMpRoom = useCallback(
+    async (code: string) => {
+      setMpBusy(true);
+      setMpError(null);
+      try {
+        await mpClientRef.current?.joinRoom({
+          code,
+          playerName,
+          carId: selectedCar.id,
+          customization: activeCustomization,
+        });
+      } catch (err) {
+        setMpBusy(false);
+        setMpError(err instanceof Error ? err.message : 'Gagal bergabung ke server Mabar.');
+      }
+    },
+    [playerName, selectedCar.id, activeCustomization]
+  );
+
+  const handleLeaveMpRoom = useCallback(() => {
+    mpClientRef.current?.leaveRoom();
+    setMpRoom(null);
+    setMpError(null);
+    setIsMultiplayerRace(false);
+  }, []);
+
+  const handleToggleMpReady = useCallback((ready: boolean) => {
+    mpClientRef.current?.toggleReady(ready);
+  }, []);
+
+  const handleStartMpRace = useCallback(() => {
+    mpClientRef.current?.startRace();
+  }, []);
+
   const handleStartRace = useCallback(() => {
     setPaused(false);
+    setIsMultiplayerRace(false);
     setPhase('racing');
     engineRef.current?.startRace(selectedCar, activeCustomization, selectedTrackId);
 
@@ -257,9 +408,14 @@ export default function App() {
 
   const handleExitToLobby = useCallback(() => {
     setPaused(false);
+    if (isMultiplayerRace) {
+      mpClientRef.current?.leaveRoom();
+      setMpRoom(null);
+      setIsMultiplayerRace(false);
+    }
     setPhase('lobby');
     engineRef.current?.enterLobby(selectedCar, activeCustomization, selectedTrackId);
-  }, [selectedCar, activeCustomization, selectedTrackId]);
+  }, [isMultiplayerRace, selectedCar, activeCustomization, selectedTrackId]);
 
   const handleTriggerSkill = useCallback((id: SkillId) => {
     engineRef.current?.triggerSkill(id);
@@ -314,6 +470,18 @@ export default function App() {
             stats={stats}
             stageWidth={stageWidth}
             stageHeight={stageHeight}
+            playerName={playerName}
+            mpRoom={mpRoom}
+            mpPlayerId={mpPlayerId}
+            mpBusy={mpBusy}
+            mpError={mpError}
+            onChangePlayerName={handleChangePlayerName}
+            onCreateMpRoom={handleCreateMpRoom}
+            onJoinMpRoom={handleJoinMpRoom}
+            onLeaveMpRoom={handleLeaveMpRoom}
+            onToggleMpReady={handleToggleMpReady}
+            onStartMpRace={handleStartMpRace}
+            onClearMpError={() => setMpError(null)}
             onSelectCar={handleSelectCar}
             onChangeCustomization={handleChangeCustomization}
             onSelectTrack={handleSelectTrack}
@@ -327,6 +495,7 @@ export default function App() {
           <GameHUD
             telemetry={telemetry}
             paused={paused}
+            isMultiplayer={isMultiplayerRace}
             stageWidth={stageWidth}
             stageHeight={stageHeight}
             isTouchDevice={isTouchDevice}

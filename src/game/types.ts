@@ -145,6 +145,7 @@ export interface RacerTelemetry {
   id: string;
   name: string;
   isPlayer: boolean;
+  isRemote?: boolean;
   x: number;
   z: number;
   heading: number;
@@ -175,3 +176,40 @@ export interface HudTelemetry {
   trackPathMinimap: Array<[number, number]>;
   cameraMode: 'chase' | 'hood' | 'far';
 }
+
+export interface MultiplayerPlayerInfo {
+  id: string;
+  name: string;
+  isHost: boolean;
+  ready: boolean;
+  carId: string;
+  customization: CarCustomization;
+  slotIndex: number;
+}
+
+export interface MultiplayerRoomState {
+  code: string;
+  hostId: string;
+  trackId: TrackId;
+  status: 'waiting' | 'racing' | 'finished';
+  players: MultiplayerPlayerInfo[];
+}
+
+export interface RemoteRacerState {
+  id: string;
+  name: string;
+  carId: string;
+  customization: CarCustomization;
+  slotIndex: number;
+  x: number;
+  z: number;
+  heading: number;
+  speed: number;
+  steerAngle: number;
+  lap: number;
+  progress: number;
+  finished: boolean;
+  finishTimeMs: number;
+  finishPosition: number | null;
+}
+
