@@ -192,6 +192,9 @@ interface PedestrianAgent {
   phase: number;
 }
 
+const _up = new THREE.Vector3(0, 1, 0);
+const _right = new THREE.Vector3();
+
 export class CityEnvironment {
   private scene: THREE.Scene;
   private isSoftwareGl: boolean;
@@ -202,14 +205,15 @@ export class CityEnvironment {
   public currentTrack: TrackDefinition = TRACKS[1];
 
   private roadMaterial!: THREE.MeshPhysicalMaterial;
+  private lastRoadWetness = -1;
   private asphaltTex!: THREE.CanvasTexture;
   private asphaltBumpTex!: THREE.CanvasTexture;
   private windowLitTex!: THREE.CanvasTexture;
   private windowNightTex!: THREE.CanvasTexture;
 
-  private streetLampBulbs: THREE.MeshStandardMaterial[] = [];
-  private trafficLightsRed: THREE.MeshStandardMaterial[] = [];
-  private trafficLightsGreen: THREE.MeshStandardMaterial[] = [];
+  private sharedLampBulbMat: THREE.MeshStandardMaterial | null = null;
+  private sharedTrafficRedMat: THREE.MeshStandardMaterial | null = null;
+  private sharedTrafficGreenMat: THREE.MeshStandardMaterial | null = null;
   private trafficTimer = 0;
   private isRedLight = false;
 
@@ -217,6 +221,7 @@ export class CityEnvironment {
   private pedestrians: PedestrianAgent[] = [];
   private curveSamples: THREE.Vector3[] = [];
   private curveTangents: THREE.Vector3[] = [];
+  private cachedMinimapPoints: Array<[number, number]> = [];
 
   constructor(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisotropy: number) {
     this.scene = scene;
@@ -344,9 +349,10 @@ export class CityEnvironment {
         }
       });
     }
-    this.streetLampBulbs = [];
-    this.trafficLightsRed = [];
-    this.trafficLightsGreen = [];
+    this.sharedLampBulbMat = null;
+    this.sharedTrafficRedMat = null;
+    this.sharedTrafficGreenMat = null;
+    this.lastRoadWetness = -1;
     this.trafficCars = [];
     this.pedestrians = [];
   }
@@ -368,6 +374,9 @@ export class CityEnvironment {
       this.curveSamples.push(this.curve.getPointAt(t));
       this.curveTangents.push(this.curve.getTangentAt(t).normalize());
     }
+    this.cachedMinimapPoints = this.curveSamples
+      .filter((_, i) => i % 3 === 0)
+      .map((p) => [p.x, p.z]);
 
     // 1. Lantai Dasar Luas (Extended Terrain — tidak mengapung di ruang kosong)
     const groundColor =
@@ -551,31 +560,79 @@ export class CityEnvironment {
     const isMountain = track.id === 'mountain_day';
     const isCoastal = track.id === 'coastal_sunset';
 
-    const up = new THREE.Vector3(0, 1, 0);
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.35 });
     const benchMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.8 });
     const signMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4 });
 
+    const facadeTex = isNight || isSunset ? this.windowNightTex : this.windowLitTex;
+    const buildingMat = new THREE.MeshStandardMaterial({
+      map: facadeTex,
+      color: isNight ? 0xdbeafe : 0xe2e8f0,
+      emissive: isNight
+        ? new THREE.Color(0xfde68a)
+        : isSunset
+          ? new THREE.Color(0xf59e0b)
+          : new THREE.Color(0x000000),
+      emissiveMap: isNight || isSunset ? facadeTex : null,
+      emissiveIntensity: isNight ? 0.88 : isSunset ? 0.35 : 0,
+      roughness: 0.35,
+      metalness: 0.45,
+    });
+
+    this.sharedLampBulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfff7ed,
+      emissive: 0xfdba74,
+      emissiveIntensity: isNight || isSunset ? 2.6 : 0.15,
+    });
+    this.sharedTrafficRedMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.2,
+    });
+    this.sharedTrafficGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x14532d,
+      emissive: 0x22c55e,
+      emissiveIntensity: 2.2,
+    });
+
     const buildingCount = isMountain ? 22 : lobbyOnly ? 55 : 92;
     const buildingStep = 1 / buildingCount;
+
+    const maxBuildingInstances = buildingCount * 4;
+    const buildingUnitGeo = new THREE.BoxGeometry(1, 1, 1);
+    const buildingsInstanced = new THREE.InstancedMesh(buildingUnitGeo, buildingMat, maxBuildingInstances);
+    buildingsInstanced.receiveShadow = true;
+    let bIdx = 0;
+
+    const lampCount = Math.ceil(buildingCount / 2) * 2;
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 6.2, 7);
+    const armGeo = new THREE.BoxGeometry(1.4, 0.08, 0.08);
+    const headGeo = new THREE.BoxGeometry(0.45, 0.12, 0.22);
+    const lampPoles = new THREE.InstancedMesh(poleGeo, poleMat, lampCount);
+    const lampArms = new THREE.InstancedMesh(armGeo, poleMat, lampCount);
+    const lampHeads = new THREE.InstancedMesh(headGeo, this.sharedLampBulbMat, lampCount);
+    let lIdx = 0;
+
+    const dummy = new THREE.Object3D();
+    const bTint = new THREE.Color();
 
     for (let i = 0; i < buildingCount; i++) {
       const t = (i * buildingStep) % 1;
       const pt = this.curve.getPointAt(t);
       const tan = this.curve.getTangentAt(t).normalize();
-      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+      _right.crossVectors(tan, _up).normalize();
       const heading = Math.atan2(tan.x, tan.z);
 
       // Tempatkan bangunan di luar trotoar kiri & kanan (kecuali sisi laut di Jalan Pantai)
       for (const side of [-1, 1]) {
-        if (isCoastal && side === 1 && pt.x > 120) continue; // Sisi laut dibiarkan terbuka memandang samudra
+        if (isCoastal && side === 1 && pt.x > 120) continue;
         if (isMountain && i % 3 !== 0) continue;
 
         const distFromRoad = track.roadWidth * 0.5 + 11 + ((i * 17 + (side > 0 ? 7 : 3)) % 14);
-        const pos = pt.clone().addScaledVector(right, side * distFromRoad);
+        const bx = pt.x + _right.x * side * distFromRoad;
+        const bz = pt.z + _right.z * side * distFromRoad;
 
-        // Pastikan tidak terlalu dekat dengan segmen jalan lain
-        if (this.minDistanceToTrack(pos.x, pos.z) < track.roadWidth * 0.68 + 6) continue;
+        if (this.minDistanceToTrack(bx, bz) < track.roadWidth * 0.68 + 6) continue;
 
         const bWidth = 10 + ((i * 13) % 14);
         const bDepth = 10 + ((i * 19) % 14);
@@ -583,118 +640,125 @@ export class CityEnvironment {
           ? 7 + ((i * 7) % 10)
           : 22 + ((i * 23 + (side > 0 ? 11 : 0)) % 68);
 
-        const facadeTex = isNight || isSunset ? this.windowNightTex : this.windowLitTex;
-        const bMat = new THREE.MeshStandardMaterial({
-          map: facadeTex,
-          color: isNight ? 0xdbeafe : 0xe2e8f0,
-          emissive: isNight ? new THREE.Color(0xfde68a) : isSunset ? new THREE.Color(0xf59e0b) : new THREE.Color(0x000000),
-          emissiveMap: isNight || isSunset ? facadeTex : null,
-          emissiveIntensity: isNight ? 0.88 : isSunset ? 0.35 : 0,
-          roughness: 0.35,
-          metalness: 0.45,
-        });
-
-        const building = new THREE.Group();
-        building.position.set(pos.x, 0, pos.z);
-        building.rotation.y = heading;
-
-        const mainBox = new THREE.Mesh(new THREE.BoxGeometry(bWidth, bHeight, bDepth), bMat);
-        mainBox.position.y = bHeight * 0.5;
-        mainBox.castShadow = !this.isSoftwareGl && i % 3 === 0;
-        mainBox.receiveShadow = true;
-        building.add(mainBox);
-
-        // Mahkota / penthouse gedung bertingkat untuk arsitektur kota yang beragam
-        if (!isMountain && bHeight > 38) {
-          const topTier = new THREE.Mesh(
-            new THREE.BoxGeometry(bWidth * 0.65, 6 + (i % 6), bDepth * 0.65),
-            bMat
-          );
-          topTier.position.y = bHeight + 3;
-          building.add(topTier);
+        if (bIdx < maxBuildingInstances) {
+          dummy.position.set(bx, bHeight * 0.5, bz);
+          dummy.rotation.set(0, heading, 0);
+          dummy.scale.set(bWidth, bHeight, bDepth);
+          dummy.updateMatrix();
+          buildingsInstanced.setMatrixAt(bIdx, dummy.matrix);
+          bTint.setHSL(0.58 + (i % 5) * 0.015, 0.14, isNight ? 0.85 : 0.92 + (i % 4) * 0.02);
+          buildingsInstanced.setColorAt(bIdx, bTint);
+          bIdx++;
         }
 
-        this.root.add(building);
+        if (!isMountain && bHeight > 38 && bIdx < maxBuildingInstances) {
+          const topH = 6 + (i % 6);
+          dummy.position.set(bx, bHeight + topH * 0.5, bz);
+          dummy.rotation.set(0, heading, 0);
+          dummy.scale.set(bWidth * 0.65, topH, bDepth * 0.65);
+          dummy.updateMatrix();
+          buildingsInstanced.setMatrixAt(bIdx, dummy.matrix);
+          buildingsInstanced.setColorAt(bIdx, bTint);
+          bIdx++;
+        }
       }
 
-      // Tiang Lampu Jalan, Bangku Trotoar, Tong Sampah, Rambu & Lampu Lalu Lintas
+      // Tiang Lampu Jalan (InstancedMesh), Bangku Trotoar, Rambu & Lampu Lalu Lintas
       if (i % 2 === 0) {
+        const cosH = Math.cos(heading);
+        const sinH = Math.sin(heading);
+
         for (const side of [-1, 1]) {
-          const lampPos = pt.clone().addScaledVector(right, side * (track.roadWidth * 0.5 + 1.15));
-          const lampGroup = new THREE.Group();
-          lampGroup.position.set(lampPos.x, 0.14, lampPos.z);
-          lampGroup.rotation.y = heading;
+          const lx = pt.x + _right.x * side * (track.roadWidth * 0.5 + 1.15);
+          const lz = pt.z + _right.z * side * (track.roadWidth * 0.5 + 1.15);
 
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 6.2, 8), poleMat);
-          pole.position.y = 3.1;
-          lampGroup.add(pole);
+          if (lIdx < lampCount) {
+            dummy.position.set(lx, 0.14 + 3.1, lz);
+            dummy.rotation.set(0, heading, 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            lampPoles.setMatrixAt(lIdx, dummy.matrix);
 
-          const arm = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.08), poleMat);
-          arm.position.set(side > 0 ? -0.65 : 0.65, 6.1, 0);
-          lampGroup.add(arm);
+            const armLocalX = side > 0 ? -0.65 : 0.65;
+            dummy.position.set(lx + armLocalX * cosH, 0.14 + 6.1, lz - armLocalX * sinH);
+            dummy.updateMatrix();
+            lampArms.setMatrixAt(lIdx, dummy.matrix);
 
-          const bulbMat = new THREE.MeshStandardMaterial({
-            color: 0xfff7ed,
-            emissive: 0xfdba74,
-            emissiveIntensity: isNight || isSunset ? 2.6 : 0.15,
-          });
-          this.streetLampBulbs.push(bulbMat);
+            const headLocalX = side > 0 ? -1.25 : 1.25;
+            dummy.position.set(lx + headLocalX * cosH, 0.14 + 6.02, lz - headLocalX * sinH);
+            dummy.updateMatrix();
+            lampHeads.setMatrixAt(lIdx, dummy.matrix);
 
-          const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.22), bulbMat);
-          head.position.set(side > 0 ? -1.25 : 1.25, 6.02, 0);
-          lampGroup.add(head);
+            lIdx++;
+          }
 
-          // Bangku trotoar & tong sampah di beberapa tiang
           if (i % 8 === 0 && side === -1) {
+            const propGroup = new THREE.Group();
+            propGroup.position.set(lx, 0.14, lz);
+            propGroup.rotation.y = heading;
+
             const bench = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 1.6), benchMat);
             bench.position.set(-0.85, 0.25, 1.2);
-            lampGroup.add(bench);
+            propGroup.add(bench);
 
-            const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.72, 10), poleMat);
+            const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.72, 8), poleMat);
             bin.position.set(-0.75, 0.36, -1.0);
-            lampGroup.add(bin);
+            propGroup.add(bin);
+            this.root.add(propGroup);
           }
 
-          // Lampu Lalu Lintas di 4 titik persimpangan kota
           if (!isMountain && i % 22 === 6 && side === 1) {
+            const tlGroup = new THREE.Group();
+            tlGroup.position.set(lx, 0.14, lz);
+            tlGroup.rotation.y = heading;
+
             const tlBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.95, 0.32), poleMat);
             tlBox.position.set(-1.1, 5.2, 0);
-            lampGroup.add(tlBox);
+            tlGroup.add(tlBox);
 
-            const redMat = new THREE.MeshStandardMaterial({
-              color: 0x7f1d1d,
-              emissive: 0xef4444,
-              emissiveIntensity: 0.2,
-            });
-            const greenMat = new THREE.MeshStandardMaterial({
-              color: 0x14532d,
-              emissive: 0x22c55e,
-              emissiveIntensity: 2.2,
-            });
-            this.trafficLightsRed.push(redMat);
-            this.trafficLightsGreen.push(greenMat);
-
-            const redBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), redMat);
+            const redBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), this.sharedTrafficRedMat);
             redBulb.position.set(-1.1, 5.46, -0.15);
-            lampGroup.add(redBulb);
+            tlGroup.add(redBulb);
 
-            const greenBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), greenMat);
+            const greenBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), this.sharedTrafficGreenMat);
             greenBulb.position.set(-1.1, 5.02, -0.15);
-            lampGroup.add(greenBulb);
+            tlGroup.add(greenBulb);
+            this.root.add(tlGroup);
           } else if (i % 12 === 4 && side === -1) {
-            // Rambu petunjuk arah jalan
+            const signGroup = new THREE.Group();
+            signGroup.position.set(lx, 0.14, lz);
+            signGroup.rotation.y = heading;
+
             const rPost = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.5, 6), poleMat);
             rPost.position.set(-0.6, 1.25, 2.5);
-            lampGroup.add(rPost);
+            signGroup.add(rPost);
             const rPlate = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.7, 0.05), signMat);
             rPlate.position.set(-0.6, 2.35, 2.5);
-            lampGroup.add(rPlate);
+            signGroup.add(rPlate);
+            this.root.add(signGroup);
           }
-
-          this.root.add(lampGroup);
         }
       }
     }
+
+    buildingsInstanced.count = bIdx;
+    buildingsInstanced.instanceMatrix.needsUpdate = true;
+    if (buildingsInstanced.instanceColor) buildingsInstanced.instanceColor.needsUpdate = true;
+    buildingsInstanced.computeBoundingSphere();
+    this.root.add(buildingsInstanced);
+
+    lampPoles.count = lIdx;
+    lampArms.count = lIdx;
+    lampHeads.count = lIdx;
+    lampPoles.instanceMatrix.needsUpdate = true;
+    lampArms.instanceMatrix.needsUpdate = true;
+    lampHeads.instanceMatrix.needsUpdate = true;
+    lampPoles.computeBoundingSphere();
+    lampArms.computeBoundingSphere();
+    lampHeads.computeBoundingSphere();
+    this.root.add(lampPoles);
+    this.root.add(lampArms);
+    this.root.add(lampHeads);
   }
 
   // Pohon realistis (batang + tajuk) dan tebing batu menggunakan InstancedMesh
@@ -878,19 +942,23 @@ export class CityEnvironment {
   }
 
   public update(dt: number, wetness: number, isNightOrRain: boolean): void {
-    // 1. Perbarui material aspal saat basah -> mengkilap, saat kering -> kasar
-    if (this.roadMaterial) {
+    // 1. Perbarui material aspal hanya saat nilai kebasahan berubah nyata
+    if (this.roadMaterial && Math.abs(wetness - this.lastRoadWetness) > 0.015) {
+      this.lastRoadWetness = wetness;
       this.roadMaterial.roughness = THREE.MathUtils.lerp(0.86, 0.14, wetness);
       this.roadMaterial.metalness = THREE.MathUtils.lerp(0.04, 0.35, wetness);
       this.roadMaterial.clearcoat = THREE.MathUtils.lerp(0.0, 0.85, wetness);
       this.roadMaterial.clearcoatRoughness = THREE.MathUtils.lerp(0.45, 0.08, wetness);
     }
 
-    // 2. Lampu jalan menyala bertahap saat senja/malam/hujan
-    const targetLampGlow = isNightOrRain ? 2.8 : 0.15;
-    for (let i = 0; i < this.streetLampBulbs.length; i++) {
-      const bulb = this.streetLampBulbs[i];
-      bulb.emissiveIntensity = THREE.MathUtils.lerp(bulb.emissiveIntensity, targetLampGlow, Math.min(1, dt * 1.8));
+    // 2. Lampu jalan menyala bertahap saat senja/malam/hujan (1 material terpadu)
+    if (this.sharedLampBulbMat) {
+      const targetLampGlow = isNightOrRain ? 2.8 : 0.15;
+      this.sharedLampBulbMat.emissiveIntensity = THREE.MathUtils.lerp(
+        this.sharedLampBulbMat.emissiveIntensity,
+        targetLampGlow,
+        Math.min(1, dt * 1.8)
+      );
     }
 
     // 3. Siklus lampu lalu lintas merah/hijau
@@ -898,19 +966,17 @@ export class CityEnvironment {
     if (this.trafficTimer > 9) {
       this.trafficTimer = 0;
       this.isRedLight = !this.isRedLight;
-      for (const rm of this.trafficLightsRed) {
-        rm.emissiveIntensity = this.isRedLight ? 2.5 : 0.15;
+      if (this.sharedTrafficRedMat) {
+        this.sharedTrafficRedMat.emissiveIntensity = this.isRedLight ? 2.5 : 0.15;
       }
-      for (const gm of this.trafficLightsGreen) {
-        gm.emissiveIntensity = this.isRedLight ? 0.15 : 2.3;
+      if (this.sharedTrafficGreenMat) {
+        this.sharedTrafficGreenMat.emissiveIntensity = this.isRedLight ? 0.15 : 2.3;
       }
     }
 
-    // 4. Pergerakan lalu lintas AI: melambat & menyalakan lampu rem saat lampu merah
-    const up = new THREE.Vector3(0, 1, 0);
+    // 4. Pergerakan lalu lintas AI: tanpa alokasi Vector3 baru per frame
     const approxLen = this.currentTrack.lengthMeters;
     for (const tc of this.trafficCars) {
-      // Simulasi berhenti di dekat titik lampu lalu lintas saat merah
       const nearIntersection = (tc.t * 4) % 1 > 0.72 && (tc.t * 4) % 1 < 0.82;
       const shouldBrake = this.isRedLight && nearIntersection;
       const targetSpd = shouldBrake ? 0 : tc.baseSpeed;
@@ -921,24 +987,28 @@ export class CityEnvironment {
       tc.t = (tc.t + (tc.direction * tc.currentSpeed * dt) / approxLen + 1) % 1;
       const pt = this.curve.getPointAt(tc.t);
       const tan = this.curve.getTangentAt(tc.t).normalize();
-      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
-      tc.mesh.position.copy(pt).addScaledVector(right, tc.laneOffset);
-      tc.mesh.position.y = 0.02;
-      const dirHeading = Math.atan2(tan.x * tc.direction, tan.z * tc.direction);
-      tc.mesh.rotation.y = dirHeading;
+      _right.crossVectors(tan, _up).normalize();
+      tc.mesh.position.set(
+        pt.x + _right.x * tc.laneOffset,
+        0.02,
+        pt.z + _right.z * tc.laneOffset
+      );
+      tc.mesh.rotation.y = Math.atan2(tan.x * tc.direction, tan.z * tc.direction);
     }
 
     // 5. Pejalan kaki di trotoar
+    const pedOffset = this.currentTrack.roadWidth * 0.5 + 1.6;
     for (const p of this.pedestrians) {
       p.t = (p.t + p.speed * dt) % 1;
       p.phase += dt * 7;
       const pt = this.curve.getPointAt(p.t);
       const tan = this.curve.getTangentAt(p.t).normalize();
-      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
-      p.mesh.position
-        .copy(pt)
-        .addScaledVector(right, p.side * (this.currentTrack.roadWidth * 0.5 + 1.6));
-      p.mesh.position.y = 0.14 + Math.abs(Math.sin(p.phase)) * 0.04;
+      _right.crossVectors(tan, _up).normalize();
+      p.mesh.position.set(
+        pt.x + _right.x * p.side * pedOffset,
+        0.14 + Math.abs(Math.sin(p.phase)) * 0.04,
+        pt.z + _right.z * p.side * pedOffset
+      );
       p.mesh.rotation.y = Math.atan2(tan.x, tan.z);
     }
   }
@@ -993,7 +1063,7 @@ export class CityEnvironment {
   }
 
   public getMinimapPoints(): Array<[number, number]> {
-    return this.curveSamples.filter((_, i) => i % 3 === 0).map((p) => [p.x, p.z]);
+    return this.cachedMinimapPoints;
   }
 
   public getStreetNameAt(t: number): string {

@@ -46,8 +46,11 @@ export class WeatherSystem {
     this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x262932, 0.85);
     this.scene.add(this.hemiLight);
 
-    const isMobileViewport = window.innerWidth < 768;
-    const shadowRes = isMobileViewport ? 1024 : 2048;
+    const isMobileDevice =
+      Math.min(window.innerWidth, window.innerHeight) < 768 ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0;
+    const shadowRes = isMobileDevice ? 512 : 1024;
 
     this.sunLight = new THREE.DirectionalLight(0xffeed6, 2.1);
     this.sunLight.position.set(45, 65, 35);
@@ -55,8 +58,8 @@ export class WeatherSystem {
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 220;
-    const d = 55;
+    this.sunLight.shadow.camera.far = 200;
+    const d = 42;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -72,7 +75,7 @@ export class WeatherSystem {
     this.scene.add(this.rimLight);
 
     // 2. Studio Softbox (RectAreaLight) khusus desktop GPU agar ringan di perangkat mobile
-    if (!isSoftwareGl && !isMobileViewport) {
+    if (!isSoftwareGl && !isMobileDevice) {
       RectAreaLightUniformsLib.init();
       const box1 = new THREE.RectAreaLight(0xfff5e6, 3.0, 8, 2.5);
       box1.position.set(0, 4.6, 2.2);

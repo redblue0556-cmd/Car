@@ -61,6 +61,8 @@ interface OpponentRacer {
 const _camDesired = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _playerPos = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _oppRight = new THREE.Vector3();
 
 export class GameEngine {
   private container: HTMLElement;
@@ -208,11 +210,7 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl
-        ? 1
-        : Math.min(window.devicePixelRatio, settings.graphicsQuality === 'tinggi' ? 2 : 1.35)
-    );
+    this.renderer.setPixelRatio(this.getEffectivePixelRatio(settings.graphicsQuality));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && settings.graphicsQuality !== 'rendah';
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -245,7 +243,7 @@ export class GameEngine {
       0.2,
       2000
     );
-    this.mirrorCamera = new THREE.PerspectiveCamera(62, 4.5, 0.35, 700);
+    this.mirrorCamera = new THREE.PerspectiveCamera(62, 4.5, 0.35, 220);
 
     const glCtx = this.renderer.getContext();
     const supportsHalfFloatFbo = Boolean(
@@ -369,13 +367,30 @@ export class GameEngine {
     this.touchControls[key] = active;
   }
 
+  private getEffectivePixelRatio(quality: GameSettings['graphicsQuality']): number {
+    if (this.isSoftwareGl) return 1;
+    const isMobileDevice =
+      Math.min(window.innerWidth, window.innerHeight) < 768 ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0;
+    const maxRatio =
+      quality === 'tinggi'
+        ? isMobileDevice
+          ? 1.25
+          : 1.5
+        : quality === 'sedang'
+          ? isMobileDevice
+            ? 1.0
+            : 1.2
+          : 1.0;
+    return Math.min(window.devicePixelRatio || 1, maxRatio);
+  }
+
   public applySettings(settings: GameSettings): void {
     this.settings = settings;
     this.audio.setSettings(settings.soundEnabled, settings.masterVolume);
     if (!this.isSoftwareGl) {
-      this.renderer.setPixelRatio(
-        Math.min(window.devicePixelRatio, settings.graphicsQuality === 'tinggi' ? 2 : 1.35)
-      );
+      this.renderer.setPixelRatio(this.getEffectivePixelRatio(settings.graphicsQuality));
       this.renderer.shadowMap.enabled = settings.graphicsQuality !== 'rendah';
     }
   }
@@ -792,11 +807,14 @@ export class GameEngine {
           this.frameId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          this.frameId = window.setTimeout(cb, 80);
+          this.frameId = window.setTimeout(cb, 16);
         }
       };
       this.frameId = window.setTimeout(poll, 5);
     };
+
+    const isTouchOrMobile =
+      this.isSoftwareGl || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
     const tick = () => {
       if (this.disposed) return;
@@ -815,7 +833,7 @@ export class GameEngine {
 
       if (this.mode === 'racing' && !this.paused && !this.raceFinished) {
         this.mirrorFrameCounter += 1;
-        if (!this.isSoftwareGl || this.mirrorFrameCounter % 2 === 1) {
+        if (!isTouchOrMobile || this.mirrorFrameCounter % 2 === 1) {
           this.renderRearViewMirror();
         }
       }
@@ -912,8 +930,8 @@ export class GameEngine {
       });
     }
 
-    // Kirim telemetri HUD sekitar 20Hz agar UI mulus tanpa membebani React
-    if (nowMs - this.lastHudEmit > 50) {
+    // Kirim telemetri HUD sekitar 15Hz agar UI mulus tanpa membebani React
+    if (nowMs - this.lastHudEmit > 66) {
       this.lastHudEmit = nowMs;
       this.emitTelemetry(trackInfo.t, weatherSnap.wetness, gear, rpmRatio);
     }
@@ -964,13 +982,18 @@ export class GameEngine {
       this.carPos.z - fwdZ * 48
     );
 
-    this.renderer.setScissorTest(true);
-    this.renderer.setViewport(left, bottomY, width, height);
-    this.renderer.setScissor(left, bottomY, width, height);
-    this.renderer.clearDepth();
-    this.renderer.render(this.scene, this.mirrorCamera);
-    this.renderer.setScissorTest(false);
-    this.renderer.setViewport(0, 0, w, h);
+    this.water.setMirrorPass(true);
+    try {
+      this.renderer.setScissorTest(true);
+      this.renderer.setViewport(left, bottomY, width, height);
+      this.renderer.setScissor(left, bottomY, width, height);
+      this.renderer.clearDepth();
+      this.renderer.render(this.scene, this.mirrorCamera);
+    } finally {
+      this.water.setMirrorPass(false);
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, w, h);
+    }
   }
 
   private isInputActive(action: 'throttle' | 'brake' | 'left' | 'right' | 'handbrake'): boolean {
@@ -1297,7 +1320,6 @@ export class GameEngine {
   private stepOpponents(dt: number): void {
     const canDrive = this.countdownTimer <= 0;
     const len = this.currentTrack.lengthMeters;
-    const up = new THREE.Vector3(0, 1, 0);
 
     for (const opp of this.opponents) {
       if (!canDrive) continue;
@@ -1320,9 +1342,9 @@ export class GameEngine {
       opp.totalProgress = (opp.lap - 1) + opp.t;
       const pt = this.city.curve.getPointAt(opp.t);
       const tan = this.city.curve.getTangentAt(opp.t).normalize();
-      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+      _oppRight.crossVectors(tan, _up).normalize();
 
-      opp.rig.root.position.copy(pt).addScaledVector(right, opp.laneOffset);
+      opp.rig.root.position.copy(pt).addScaledVector(_oppRight, opp.laneOffset);
       opp.rig.root.position.y = 0;
       opp.rig.root.rotation.y = Math.atan2(tan.x, tan.z);
 

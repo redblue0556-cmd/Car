@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
   Camera,
@@ -60,6 +60,188 @@ function describeArc(
 }
 
 const OPPONENT_DOT_COLORS = ['#ef4444', '#3b82f6', '#f97316', '#eab308', '#a855f7'];
+const TACH_START_DEG = 135;
+const TACH_TOTAL_SWEEP = 270;
+const TACH_REDLINE_START_DEG = TACH_START_DEG + 0.7 * TACH_TOTAL_SWEEP;
+const TACH_BG_ARC = describeArc(70, 70, 58, TACH_START_DEG, TACH_START_DEG + TACH_TOTAL_SWEEP);
+const TACH_REDLINE_ARC = describeArc(
+  70,
+  70,
+  58,
+  TACH_REDLINE_START_DEG,
+  TACH_START_DEG + TACH_TOTAL_SWEEP
+);
+
+const TACH_TICKS = Array.from({ length: 21 }).map((_, idx) => {
+  const ang = TACH_START_DEG + (idx / 20) * TACH_TOTAL_SWEEP;
+  const isMajor = idx % 2 === 0;
+  const outer = polarToCartesian(70, 70, 61, ang);
+  const inner = polarToCartesian(70, 70, isMajor ? 52 : 56, ang);
+  return {
+    idx,
+    x1: inner.x,
+    y1: inner.y,
+    x2: outer.x,
+    y2: outer.y,
+    isRed: idx >= 14,
+    isMajor,
+  };
+});
+
+const TACH_NUMBERS = Array.from({ length: 11 }).map((_, num) => {
+  const ang = TACH_START_DEG + (num / 10) * TACH_TOTAL_SWEEP;
+  const pos = polarToCartesian(70, 70, 44, ang);
+  return {
+    num,
+    x: pos.x,
+    y: pos.y,
+    isRed: num >= 7,
+  };
+});
+
+const StaticTachometerFace = memo(function StaticTachometerFace() {
+  return (
+    <>
+      <circle
+        cx="70"
+        cy="70"
+        r="66"
+        fill="rgba(10, 15, 25, 0.62)"
+        stroke="rgba(255,255,255,0.62)"
+        strokeWidth="2"
+      />
+      <path
+        d={TACH_BG_ARC}
+        fill="none"
+        stroke="rgba(255,255,255,0.22)"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+      />
+      <path
+        d={TACH_REDLINE_ARC}
+        fill="none"
+        stroke="#ef4444"
+        strokeWidth="5"
+        strokeLinecap="round"
+      />
+      {TACH_TICKS.map((t) => (
+        <line
+          key={t.idx}
+          x1={t.x1}
+          y1={t.y1}
+          x2={t.x2}
+          y2={t.y2}
+          stroke={t.isRed ? '#ef4444' : 'rgba(255,255,255,0.88)'}
+          strokeWidth={t.isMajor ? 2 : 1}
+        />
+      ))}
+      {TACH_NUMBERS.map((n) => (
+        <text
+          key={n.num}
+          x={n.x}
+          y={n.y}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={n.isRed ? '#f87171' : '#f1f5f9'}
+          fontSize="8.5"
+          fontWeight="700"
+        >
+          {n.num}
+        </text>
+      ))}
+    </>
+  );
+});
+
+const BrakePedalSvg = memo(function BrakePedalSvg({ className }: { className: string }) {
+  return (
+    <svg viewBox="0 0 112 78" className={className}>
+      <defs>
+        <linearGradient id="brakeMetal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f1f5f9" />
+          <stop offset="45%" stopColor="#cbd5e1" />
+          <stop offset="100%" stopColor="#64748b" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="3"
+        y="3"
+        width="106"
+        height="72"
+        rx="12"
+        fill="url(#brakeMetal)"
+        stroke="#e2e8f0"
+        strokeWidth="3"
+      />
+      <rect
+        x="8"
+        y="8"
+        width="96"
+        height="62"
+        rx="8"
+        fill="none"
+        stroke="#475569"
+        strokeWidth="2"
+      />
+      {[24, 45, 67, 88].map((cx) => (
+        <g key={cx}>
+          <circle cx={cx} cy="20" r="4.2" fill="#1e293b" />
+          <circle cx={cx} cy="34" r="4.2" fill="#1e293b" />
+        </g>
+      ))}
+      {[18, 34, 50, 66, 82].map((x) => (
+        <polygon key={x} points={`${x},64 ${x + 8},45 ${x + 15},45 ${x + 7},64`} fill="#1e293b" />
+      ))}
+    </svg>
+  );
+});
+
+const GasPedalSvg = memo(function GasPedalSvg({ className }: { className: string }) {
+  return (
+    <svg viewBox="0 0 82 154" className={className}>
+      <defs>
+        <linearGradient id="gasMetal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f8fafc" />
+          <stop offset="48%" stopColor="#cbd5e1" />
+          <stop offset="100%" stopColor="#64748b" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M14 6 C14 3, 68 3, 68 12 L76 138 C76 146, 68 150, 41 150 C14 150, 6 146, 6 138 L10 14 C10 9, 12 6, 14 6 Z"
+        fill="url(#gasMetal)"
+        stroke="#f1f5f9"
+        strokeWidth="3"
+      />
+      <path
+        d="M17 12 L65 14 L71 137 C71 142, 64 145, 41 145 C18 145, 11 142, 11 137 Z"
+        fill="none"
+        stroke="#475569"
+        strokeWidth="1.8"
+      />
+      {[28, 42, 56].map((cx) => (
+        <g key={cx}>
+          <circle cx={cx} cy="25" r="3.8" fill="#1e293b" />
+          <circle cx={cx} cy="40" r="3.8" fill="#1e293b" />
+        </g>
+      ))}
+      <circle cx="42" cy="54" r="3.8" fill="#1e293b" />
+      <text
+        x="41"
+        y="84"
+        textAnchor="middle"
+        fill="#0f172a"
+        fontSize="16"
+        fontWeight="800"
+        letterSpacing="1.5"
+      >
+        GAS
+      </text>
+      {[96, 108, 120, 132].map((y) => (
+        <polygon key={y} points={`18,${y + 8} 64,${y - 4} 64,${y + 2} 18,${y + 14}`} fill="#1e293b" />
+      ))}
+    </svg>
+  );
+});
 
 export function GameHUD({
   telemetry,
@@ -87,34 +269,48 @@ export function GameHUD({
 
   const mirrorBox = getMirrorBox(stageWidth, stageHeight);
 
-  // Hitung bounding box lintasan untuk Minimap SVG
-  const pts = telemetry.trackPathMinimap;
-  let minX = -100;
-  let maxX = 100;
-  let minZ = -100;
-  let maxZ = 100;
-  if (pts.length > 0) {
-    minX = Math.min(...pts.map((p) => p[0])) - 28;
-    maxX = Math.max(...pts.map((p) => p[0])) + 28;
-    minZ = Math.min(...pts.map((p) => p[1])) - 28;
-    maxZ = Math.max(...pts.map((p) => p[1])) + 28;
-  }
-  const spanX = Math.max(1, maxX - minX);
-  const spanZ = Math.max(1, maxZ - minZ);
-  const mapPoint = (x: number, z: number) => ({
-    mx: ((x - minX) / spanX) * 104 + 12,
-    my: ((z - minZ) / spanZ) * 104 + 12,
-  });
+  // Hitung bounding box & path SVG lintasan dengan memoization (tidak dihitung ulang per frame)
+  const minimapData = useMemo(() => {
+    const pts = telemetry.trackPathMinimap;
+    let minX = -100;
+    let maxX = 100;
+    let minZ = -100;
+    let maxZ = 100;
+    if (pts.length > 0) {
+      minX = Infinity;
+      maxX = -Infinity;
+      minZ = Infinity;
+      maxZ = -Infinity;
+      for (const [px, pz] of pts) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+      minX -= 28;
+      maxX += 28;
+      minZ -= 28;
+      maxZ += 28;
+    }
+    const spanX = Math.max(1, maxX - minX);
+    const spanZ = Math.max(1, maxZ - minZ);
+    const pathD =
+      pts.length > 2
+        ? pts
+            .map(([px, pz], i) => {
+              const mx = ((px - minX) / spanX) * 104 + 12;
+              const my = ((pz - minZ) / spanZ) * 104 + 12;
+              return `${i === 0 ? 'M' : 'L'}${mx.toFixed(1)},${my.toFixed(1)}`;
+            })
+            .join(' ') + ' Z'
+        : '';
+    return { minX, spanX, minZ, spanZ, pathD };
+  }, [telemetry.trackPathMinimap]);
 
-  const pathD =
-    pts.length > 2
-      ? pts
-          .map(([px, pz], i) => {
-            const { mx, my } = mapPoint(px, pz);
-            return `${i === 0 ? 'M' : 'L'}${mx.toFixed(1)},${my.toFixed(1)}`;
-          })
-          .join(' ') + ' Z'
-      : '';
+  const mapPoint = (x: number, z: number) => ({
+    mx: ((x - minimapData.minX) / minimapData.spanX) * 104 + 12,
+    my: ((z - minimapData.minZ) / minimapData.spanZ) * 104 + 12,
+  });
 
   // Cari skill Turbo (Nitro Boost) & Repair untuk HUD balap
   const turboSkill = telemetry.skills.find((s) => s.id === 'turbo');
@@ -136,12 +332,9 @@ export function GameHUD({
 
   const repairReady = repairSkill ? repairSkill.cooldownRemaining <= 0 : true;
 
-  // Geometri dial takometer / speedometer (135° sampai 405° = 270°)
+  // Geometri jarum takometer / speedometer (135° sampai 405° = 270°)
   const rpmClamped = Math.max(0, Math.min(1, telemetry.rpmRatio));
-  const startDeg = 135;
-  const totalSweep = 270;
-  const activeEndDeg = startDeg + rpmClamped * totalSweep;
-  const redlineStartDeg = startDeg + 0.7 * totalSweep;
+  const activeEndDeg = TACH_START_DEG + rpmClamped * TACH_TOTAL_SWEEP;
   const needleTip = polarToCartesian(70, 70, 52, activeEndDeg);
   const needleTail = polarToCartesian(70, 70, 12, activeEndDeg + 180);
 
@@ -223,17 +416,17 @@ export function GameHUD({
               isNarrow ? 'h-[76px] w-[76px]' : isCompact ? 'h-[92px] w-[92px]' : 'h-28 w-28'
             }`}
           >
-            {pathD && (
+            {minimapData.pathD && (
               <>
                 <path
-                  d={pathD}
+                  d={minimapData.pathD}
                   fill="none"
                   stroke="rgba(255,255,255,0.92)"
                   strokeWidth="8.5"
                   strokeLinejoin="round"
                 />
                 <path
-                  d={pathD}
+                  d={minimapData.pathD}
                   fill="none"
                   stroke="rgba(100,116,139,0.72)"
                   strokeWidth="5"
@@ -326,7 +519,7 @@ export function GameHUD({
               onClick={onTogglePause}
               title="Jeda Balapan (Esc)"
               aria-label="Jeda Balapan"
-              className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-white/40 bg-slate-950/55 text-white backdrop-blur-sm transition-transform hover:scale-105 active:scale-95"
+              className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-white/40 bg-slate-950/75 text-white transition-transform hover:scale-105 active:scale-95"
             >
               <Pause className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
@@ -335,7 +528,7 @@ export function GameHUD({
               onClick={onCycleCamera}
               title={`Ganti Kamera (${telemetry.cameraMode})`}
               aria-label="Ganti Kamera"
-              className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-white/40 bg-slate-950/55 text-sky-200 backdrop-blur-sm transition-transform hover:scale-105 active:scale-95"
+              className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-white/40 bg-slate-950/75 text-sky-200 transition-transform hover:scale-105 active:scale-95"
             >
               <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
@@ -346,10 +539,10 @@ export function GameHUD({
                 onClick={() => onTriggerSkill('repair')}
                 title="Perbaikan Cepat [1]"
                 aria-label="Perbaikan Cepat"
-                className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border backdrop-blur-sm transition-transform ${
+                className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition-transform ${
                   repairReady
-                    ? 'border-emerald-300/80 bg-emerald-600/70 text-white hover:scale-105 active:scale-95'
-                    : 'border-white/20 bg-slate-950/55 text-slate-400 opacity-60'
+                    ? 'border-emerald-300/80 bg-emerald-600/80 text-white hover:scale-105 active:scale-95'
+                    : 'border-white/20 bg-slate-950/70 text-slate-400 opacity-60'
                 }`}
               >
                 <Wrench className="h-3.5 w-3.5" />
@@ -361,83 +554,18 @@ export function GameHUD({
           <div className="flex flex-col items-end">
             <div className={`relative select-none ${dialSizeClass}`}>
               <svg viewBox="0 0 140 140" className="h-full w-full drop-shadow-[0_6px_18px_rgba(0,0,0,0.65)]">
-                {/* Latar gelap semi-transparan */}
-                <circle
-                  cx="70"
-                  cy="70"
-                  r="66"
-                  fill="rgba(10, 15, 25, 0.56)"
-                  stroke="rgba(255,255,255,0.62)"
-                  strokeWidth="2"
-                />
-
-                {/* Busur latar & redline kanan */}
-                <path
-                  d={describeArc(70, 70, 58, startDeg, startDeg + totalSweep)}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="4.5"
-                  strokeLinecap="round"
-                />
-                <path
-                  d={describeArc(70, 70, 58, redlineStartDeg, startDeg + totalSweep)}
-                  fill="none"
-                  stroke="#ef4444"
-                  strokeWidth="5"
-                  strokeLinecap="round"
-                />
+                <StaticTachometerFace />
 
                 {/* Busur RPM aktif */}
                 {rpmClamped > 0.02 && (
                   <path
-                    d={describeArc(70, 70, 58, startDeg, activeEndDeg)}
+                    d={describeArc(70, 70, 58, TACH_START_DEG, activeEndDeg)}
                     fill="none"
                     stroke={rpmClamped > 0.72 ? '#ef4444' : '#e2e8f0'}
                     strokeWidth="4.5"
                     strokeLinecap="round"
                   />
                 )}
-
-                {/* Garis skala & angka 0..10 */}
-                {Array.from({ length: 21 }).map((_, idx) => {
-                  const ratio = idx / 20;
-                  const ang = startDeg + ratio * totalSweep;
-                  const isMajor = idx % 2 === 0;
-                  const outer = polarToCartesian(70, 70, 61, ang);
-                  const inner = polarToCartesian(70, 70, isMajor ? 52 : 56, ang);
-                  const isRed = idx >= 14;
-                  return (
-                    <line
-                      key={idx}
-                      x1={inner.x}
-                      y1={inner.y}
-                      x2={outer.x}
-                      y2={outer.y}
-                      stroke={isRed ? '#ef4444' : 'rgba(255,255,255,0.88)'}
-                      strokeWidth={isMajor ? 2 : 1}
-                    />
-                  );
-                })}
-
-                {Array.from({ length: 11 }).map((_, num) => {
-                  const ang = startDeg + (num / 10) * totalSweep;
-                  const pos = polarToCartesian(70, 70, 44, ang);
-                  const isRed = num >= 7;
-                  return (
-                    <text
-                      key={num}
-                      x={pos.x}
-                      y={pos.y}
-                      textAnchor="middle"
-                      dominantBaseline="central"
-                      fill={isRed ? '#f87171' : '#f1f5f9'}
-                      fontSize="8.5"
-                      fontWeight="700"
-                    >
-                      {num}
-                    </text>
-                  );
-                })}
 
                 {/* Jarum RPM merah */}
                 <line
@@ -565,10 +693,10 @@ export function GameHUD({
             onPointerDown={(e) => handleControlDown('handbrake', e)}
             onPointerUp={(e) => handleControlUp('handbrake', e)}
             onPointerCancel={(e) => handleControlUp('handbrake', e)}
-            className={`ml-1 flex items-center justify-center rounded-full border-2 backdrop-blur-sm transition-transform touch-none ${driftSizeClass} ${
+            className={`ml-1 flex items-center justify-center rounded-full border-2 transition-transform touch-none ${driftSizeClass} ${
               pressed.handbrake
-                ? 'scale-95 border-amber-300 bg-amber-500/35 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.6)]'
-                : 'border-white/75 bg-black/35 text-white shadow-[0_4px_14px_rgba(0,0,0,0.5)] hover:bg-white/15'
+                ? 'scale-95 border-amber-300 bg-amber-500/50 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.6)]'
+                : 'border-white/75 bg-slate-950/60 text-white shadow-[0_4px_14px_rgba(0,0,0,0.5)] hover:bg-slate-900/75'
             }`}
           >
             <svg viewBox="0 0 36 36" className="h-6 w-6 sm:h-7 sm:w-7" fill="none">
@@ -592,10 +720,10 @@ export function GameHUD({
               onPointerDown={(e) => handleControlDown('left', e)}
               onPointerUp={(e) => handleControlUp('left', e)}
               onPointerCancel={(e) => handleControlUp('left', e)}
-              className={`flex items-center justify-center rounded-full border-2 backdrop-blur-sm transition-transform touch-none ${steerSizeClass} ${
+              className={`flex items-center justify-center rounded-full border-2 transition-transform touch-none ${steerSizeClass} ${
                 pressed.left
-                  ? 'scale-95 border-white bg-white/35 text-white shadow-[0_0_20px_rgba(255,255,255,0.45)]'
-                  : 'border-white/80 bg-white/15 text-white shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-white/25'
+                  ? 'scale-95 border-white bg-white/40 text-white shadow-[0_0_20px_rgba(255,255,255,0.45)]'
+                  : 'border-white/80 bg-slate-950/50 text-white shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-slate-900/65'
               }`}
             >
               <svg viewBox="0 0 24 24" className="h-7 w-7 sm:h-8 sm:w-8" fill="none">
@@ -615,10 +743,10 @@ export function GameHUD({
               onPointerDown={(e) => handleControlDown('right', e)}
               onPointerUp={(e) => handleControlUp('right', e)}
               onPointerCancel={(e) => handleControlUp('right', e)}
-              className={`flex items-center justify-center rounded-full border-2 backdrop-blur-sm transition-transform touch-none ${steerSizeClass} ${
+              className={`flex items-center justify-center rounded-full border-2 transition-transform touch-none ${steerSizeClass} ${
                 pressed.right
-                  ? 'scale-95 border-white bg-white/35 text-white shadow-[0_0_20px_rgba(255,255,255,0.45)]'
-                  : 'border-white/80 bg-white/15 text-white shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-white/25'
+                  ? 'scale-95 border-white bg-white/40 text-white shadow-[0_0_20px_rgba(255,255,255,0.45)]'
+                  : 'border-white/80 bg-slate-950/50 text-white shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-slate-900/65'
               }`}
             >
               <svg viewBox="0 0 24 24" className="h-7 w-7 sm:h-8 sm:w-8" fill="none">
@@ -688,8 +816,7 @@ export function GameHUD({
                   pressed.brake ? 'scale-95 translate-y-0.5 brightness-90' : 'hover:brightness-105'
                 }`}
               >
-                <svg
-                  viewBox="0 0 112 78"
+                <BrakePedalSvg
                   className={
                     isNarrow
                       ? 'h-[50px] w-[72px]'
@@ -697,50 +824,7 @@ export function GameHUD({
                         ? 'h-[58px] w-[84px]'
                         : 'h-[66px] w-[96px]'
                   }
-                >
-                  <defs>
-                    <linearGradient id="brakeMetal" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#f1f5f9" />
-                      <stop offset="45%" stopColor="#cbd5e1" />
-                      <stop offset="100%" stopColor="#64748b" />
-                    </linearGradient>
-                  </defs>
-                  <rect
-                    x="3"
-                    y="3"
-                    width="106"
-                    height="72"
-                    rx="12"
-                    fill="url(#brakeMetal)"
-                    stroke="#e2e8f0"
-                    strokeWidth="3"
-                  />
-                  <rect
-                    x="8"
-                    y="8"
-                    width="96"
-                    height="62"
-                    rx="8"
-                    fill="none"
-                    stroke="#475569"
-                    strokeWidth="2"
-                  />
-                  {/* 2 baris lubang bulat anti-selip */}
-                  {[24, 45, 67, 88].map((cx) => (
-                    <g key={cx}>
-                      <circle cx={cx} cy="20" r="4.2" fill="#1e293b" />
-                      <circle cx={cx} cy="34" r="4.2" fill="#1e293b" />
-                    </g>
-                  ))}
-                  {/* Garis grip diagonal */}
-                  {[18, 34, 50, 66, 82].map((x) => (
-                    <polygon
-                      key={x}
-                      points={`${x},64 ${x + 8},45 ${x + 15},45 ${x + 7},64`}
-                      fill="#1e293b"
-                    />
-                  ))}
-                </svg>
+                />
               </button>
               <span className="mt-0.5 text-[9px] sm:text-[10px] font-extrabold tracking-widest text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
                 REM
@@ -759,8 +843,7 @@ export function GameHUD({
               pressed.throttle ? 'scale-95 translate-y-1 brightness-95' : 'hover:brightness-105'
             }`}
           >
-            <svg
-              viewBox="0 0 82 154"
+            <GasPedalSvg
               className={
                 isNarrow
                   ? 'h-[104px] w-[56px]'
@@ -768,59 +851,7 @@ export function GameHUD({
                     ? 'h-[120px] w-[64px]'
                     : 'h-[140px] w-[74px]'
               }
-            >
-              <defs>
-                <linearGradient id="gasMetal" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#f8fafc" />
-                  <stop offset="48%" stopColor="#cbd5e1" />
-                  <stop offset="100%" stopColor="#64748b" />
-                </linearGradient>
-              </defs>
-              {/* Bentuk pedal gas tinggi membulat */}
-              <path
-                d="M14 6 C14 3, 68 3, 68 12 L76 138 C76 146, 68 150, 41 150 C14 150, 6 146, 6 138 L10 14 C10 9, 12 6, 14 6 Z"
-                fill="url(#gasMetal)"
-                stroke="#f1f5f9"
-                strokeWidth="3"
-              />
-              <path
-                d="M17 12 L65 14 L71 137 C71 142, 64 145, 41 145 C18 145, 11 142, 11 137 Z"
-                fill="none"
-                stroke="#475569"
-                strokeWidth="1.8"
-              />
-              {/* 6 lubang bulat atas */}
-              {[28, 42, 56].map((cx) => (
-                <g key={cx}>
-                  <circle cx={cx} cy="25" r="3.8" fill="#1e293b" />
-                  <circle cx={cx} cy="40" r="3.8" fill="#1e293b" />
-                </g>
-              ))}
-              {/* Garis tepi lubang atas */}
-              <circle cx="42" cy="54" r="3.8" fill="#1e293b" />
-
-              {/* Label GAS di tengah pedal */}
-              <text
-                x="41"
-                y="84"
-                textAnchor="middle"
-                fill="#0f172a"
-                fontSize="16"
-                fontWeight="800"
-                letterSpacing="1.5"
-              >
-                GAS
-              </text>
-
-              {/* 4 garis grip miring di bagian bawah */}
-              {[96, 108, 120, 132].map((y) => (
-                <polygon
-                  key={y}
-                  points={`18,${y + 8} 64,${y - 4} 64,${y + 2} 18,${y + 14}`}
-                  fill="#1e293b"
-                />
-              ))}
-            </svg>
+            />
           </button>
         </div>
       </div>

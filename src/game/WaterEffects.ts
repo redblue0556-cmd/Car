@@ -74,6 +74,8 @@ export class WaterEffects {
   private wetness = 0;
   private isSoftwareGl: boolean;
   private supportsHalfFloatFbo: boolean;
+  private origRoadBeforeRender: THREE.Object3D['onBeforeRender'] | null = null;
+  private origOceanBeforeRender: THREE.Object3D['onBeforeRender'] | null = null;
 
   constructor(scene: THREE.Scene, isSoftwareGl: boolean, supportsHalfFloatFbo = true) {
     this.scene = scene;
@@ -113,8 +115,11 @@ export class WaterEffects {
     this.clearTrackWater();
     this.wetness = options.initialWetness;
 
-    const isMobileViewport = window.innerWidth < 768;
-    const texRes = this.isSoftwareGl || isMobileViewport ? 256 : 512;
+    const isMobileDevice =
+      Math.min(window.innerWidth, window.innerHeight) < 768 ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0;
+    const texRes = this.isSoftwareGl || isMobileDevice ? 128 : 256;
 
     if (!this.supportsHalfFloatFbo) {
       this.createFallbackSurface(options);
@@ -139,6 +144,7 @@ export class WaterEffects {
         oceanWater.rotation.x = -Math.PI / 2;
         oceanWater.position.set(options.oceanOffsetX ?? 0, -0.45, options.oceanSideZ ?? 480);
         oceanWater.material.uniforms['size'].value = 1.4;
+        this.origOceanBeforeRender = oceanWater.onBeforeRender;
         this.scene.add(oceanWater);
         this.oceanWater = oceanWater;
       } else {
@@ -161,6 +167,7 @@ export class WaterEffects {
         roadWater.material.depthWrite = false;
         roadWater.material.uniforms['size'].value = 3.2;
         roadWater.visible = options.initialWetness > 0.12;
+        this.origRoadBeforeRender = roadWater.onBeforeRender;
         this.scene.add(roadWater);
         this.roadWater = roadWater;
       }
@@ -168,6 +175,16 @@ export class WaterEffects {
       this.roadWater = null;
       this.oceanWater = null;
       this.createFallbackSurface(options);
+    }
+  }
+
+  public setMirrorPass(active: boolean): void {
+    const noop = () => {};
+    if (this.oceanWater && this.origOceanBeforeRender) {
+      this.oceanWater.onBeforeRender = active ? noop : this.origOceanBeforeRender;
+    }
+    if (this.roadWater && this.origRoadBeforeRender) {
+      this.roadWater.onBeforeRender = active ? noop : this.origRoadBeforeRender;
     }
   }
 
